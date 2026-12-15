@@ -1,0 +1,6 @@
+{
+  "name": "NightOwl",
+  "description": "Free, offline-ready study toolkit for school and college students with smart exam planning, board mock tests, PYQ bank, notes-to-quiz maker, Pomodoro study room, and attendance calculator.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

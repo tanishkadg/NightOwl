@@ -1,0 +1,270 @@
+@import "tailwindcss";
+@import "katex/dist/katex.min.css";
+
+:root,
+html[data-theme="navy"] {
+  --bg-canvas: #0b1120;
+  --bg-surface: #111a2e;
+  --bg-elevated: #17233c;
+  --bg-subtle: rgba(255, 255, 255, 0.04);
+  --border-hairline: rgba(148, 163, 184, 0.16);
+  --text-primary: #f8fafc;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --accent: #facc15;
+  --accent-hover: #fde047;
+  --accent-fg: #0b1120;
+  --accent-soft: rgba(250, 204, 21, 0.14);
+  --status-ok: #34d399;
+  --status-warn: #fbbf24;
+  --status-bad: #fb7185;
+  color-scheme: dark;
+}
+
+html[data-theme="amoled"] {
+  --bg-canvas: #000000;
+  --bg-surface: #0a0a0c;
+  --bg-elevated: #141418;
+  --bg-subtle: rgba(255, 255, 255, 0.05);
+  --border-hairline: rgba(255, 255, 255, 0.14);
+  --text-primary: #fafafa;
+  --text-secondary: #d4d4d8;
+  --text-muted: #a1a1aa;
+  --accent: #facc15;
+  --accent-hover: #fde047;
+  --accent-fg: #000000;
+  --accent-soft: rgba(250, 204, 21, 0.14);
+  --status-ok: #34d399;
+  --status-warn: #fbbf24;
+  --status-bad: #fb7185;
+  color-scheme: dark;
+}
+
+html[data-theme="light"] {
+  --bg-canvas: #f8fafc;
+  --bg-surface: #ffffff;
+  --bg-elevated: #f1f5f9;
+  --bg-subtle: rgba(15, 23, 42, 0.04);
+  --border-hairline: rgba(15, 23, 42, 0.11);
+  --text-primary: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #64748b;
+  --accent: #eab308;
+  --accent-hover: #ca8a04;
+  --accent-fg: #0f172a;
+  --accent-soft: rgba(234, 179, 8, 0.16);
+  --status-ok: #059669;
+  --status-warn: #d97706;
+  --status-bad: #dc2626;
+  color-scheme: light;
+}
+
+html[data-theme="forest"] {
+  --bg-canvas: #0b1612;
+  --bg-surface: #11221b;
+  --bg-elevated: #172e25;
+  --bg-subtle: rgba(236, 253, 245, 0.05);
+  --border-hairline: rgba(110, 231, 183, 0.16);
+  --text-primary: #ecfdf5;
+  --text-secondary: #cbd5d1;
+  --text-muted: #86efac;
+  --accent: #facc15;
+  --accent-hover: #fde047;
+  --accent-fg: #0b1612;
+  --accent-soft: rgba(250, 204, 21, 0.15);
+  --status-ok: #34d399;
+  --status-warn: #fbbf24;
+  --status-bad: #fb7185;
+  color-scheme: dark;
+}
+
+html[data-theme="sepia"] {
+  --bg-canvas: #f4ecd8;
+  --bg-surface: #fbf6ea;
+  --bg-elevated: #ece1c6;
+  --bg-subtle: rgba(67, 52, 34, 0.05);
+  --border-hairline: rgba(67, 52, 34, 0.14);
+  --text-primary: #2d2217;
+  --text-secondary: #4a3a28;
+  --text-muted: #786248;
+  --accent: #b45309;
+  --accent-hover: #92400e;
+  --accent-fg: #fffbeb;
+  --accent-soft: rgba(180, 83, 9, 0.13);
+  --status-ok: #15803d;
+  --status-warn: #b45309;
+  --status-bad: #b91c1c;
+  color-scheme: light;
+}
+
+html[data-theme="lavender"] {
+  --bg-canvas: #eee9f8;
+  --bg-surface: #f8f6fd;
+  --bg-elevated: #e3dcf4;
+  --bg-subtle: rgba(76, 29, 149, 0.05);
+  --border-hairline: rgba(91, 33, 182, 0.15);
+  --text-primary: #1e1633;
+  --text-secondary: #3b2f5c;
+  --text-muted: #65578a;
+  --accent: #7c3aed;
+  --accent-hover: #6d28d9;
+  --accent-fg: #ffffff;
+  --accent-soft: rgba(124, 58, 237, 0.13);
+  --status-ok: #059669;
+  --status-warn: #d97706;
+  --status-bad: #dc2626;
+  color-scheme: light;
+}
+
+html[data-theme="sunset"] {
+  --bg-canvas: #1c101b;
+  --bg-surface: #281726;
+  --bg-elevated: #361f34;
+  --bg-subtle: rgba(254, 215, 170, 0.06);
+  --border-hairline: rgba(251, 146, 60, 0.2);
+  --text-primary: #fdf2f8;
+  --text-secondary: #f3d6e4;
+  --text-muted: #d6a4be;
+  --accent: #f59e0b;
+  --accent-hover: #fbbf24;
+  --accent-fg: #1c101b;
+  --accent-soft: rgba(245, 158, 11, 0.16);
+  --status-ok: #34d399;
+  --status-warn: #fbbf24;
+  --status-bad: #fb7185;
+  color-scheme: dark;
+}
+
+html[data-theme="cyberpunk"] {
+  --bg-canvas: #09091b;
+  --bg-surface: #12122e;
+  --bg-elevated: #1b1b42;
+  --bg-subtle: rgba(34, 211, 238, 0.06);
+  --border-hairline: rgba(34, 211, 238, 0.22);
+  --text-primary: #ecfeff;
+  --text-secondary: #cbd5f5;
+  --text-muted: #7dd3fc;
+  --accent: #22d3ee;
+  --accent-hover: #facc15;
+  --accent-fg: #09091b;
+  --accent-soft: rgba(34, 211, 238, 0.15);
+  --status-ok: #34d399;
+  --status-warn: #facc15;
+  --status-bad: #f43f5e;
+  color-scheme: dark;
+}
+
+/* Smart Font Sizing */
+html[data-font-scale="small"] {
+  font-size: 14px;
+}
+html[data-font-scale="default"] {
+  font-size: 100%;
+}
+html[data-font-scale="large"] {
+  font-size: 112.5%;
+}
+html[data-font-scale="xl"] {
+  font-size: 125%;
+}
+
+body {
+  font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+.font-mono-nums {
+  font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* KaTeX containment & dark/light readability */
+.katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.45rem 0.25rem;
+  margin: 0.5rem 0;
+}
+
+.katex {
+  font-size: 1.04em;
+  color: inherit;
+}
+
+/* Blue-light warm amber night reading filter */
+.blue-light-overlay {
+  pointer-events: none;
+  position: fixed;
+  inset: 0;
+  z-index: 9998;
+  background: rgba(245, 158, 11, var(--blue-light-opacity, 0.14));
+  mix-blend-mode: multiply;
+}
+
+html[data-theme="navy"] .blue-light-overlay,
+html[data-theme="amoled"] .blue-light-overlay,
+html[data-theme="forest"] .blue-light-overlay,
+html[data-theme="sunset"] .blue-light-overlay,
+html[data-theme="cyberpunk"] .blue-light-overlay {
+  background: rgba(251, 146, 60, var(--blue-light-opacity, 0.12));
+  mix-blend-mode: screen;
+}
+
+/* 3D Flashcard flip helpers */
+.perspective-1000 {
+  perspective: 1000px;
+}
+.preserve-3d {
+  transform-style: preserve-3d;
+}
+.backface-hidden {
+  backface-visibility: hidden;
+}
+.rotate-y-180 {
+  transform: rotateY(180deg);
+}
+
+/* Print-to-PDF Clean Study Sheet Styles */
+@media print {
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  html,
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    font-size: 12pt !important;
+  }
+  header,
+  footer,
+  nav,
+  .no-print,
+  .blue-light-overlay {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+  .print-card {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    border: 1px solid #cbd5e1 !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
