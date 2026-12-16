@@ -14,7 +14,7 @@ const DAILY_AI_LIMIT = 8;
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
 app.set('trust proxy', 1);
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '12mb' }));
 
 // --- Clients ---
 const ai = process.env.GEMINI_API_KEY
@@ -215,9 +215,11 @@ function isBusyOrRateError(err: unknown): boolean {
   );
 }
 
+type GeminiInput = string | Array<Record<string, unknown>>;
+
 async function invokeGeminiWithModel<T>(
   model: string,
-  prompt: string,
+  input: GeminiInput,
   systemInstruction: string,
   schema: Record<string, unknown>,
   timeoutMs: number
@@ -229,7 +231,7 @@ async function invokeGeminiWithModel<T>(
   const isLite = model.includes('lite');
   const requestPromise = ai.interactions.create({
     model,
-    input: prompt,
+    input: input as Parameters<typeof ai.interactions.create>[0]['input'],
     system_instruction: `${systemInstruction}\n${LATEX_SYSTEM_RULE}`,
     ...(isLite ? {} : { generation_config: { thinking_level: 'low' } }),
     store: false,
@@ -261,9 +263,10 @@ async function invokeGeminiWithModel<T>(
 }
 
 async function callGeminiJson<T>(
-  prompt: string,
+  input: GeminiInput,
   systemInstruction: string,
-  schema: Record<string, unknown>
+  schema: Record<string, unknown>,
+  primaryTimeoutMs = PRIMARY_MODEL_TIMEOUT_MS
 ): Promise<T> {
   if (!ai) {
     throw new Error('GEMINI_NOT_CONFIGURED');
@@ -273,12 +276,12 @@ async function callGeminiJson<T>(
 
   for (let mIdx = 0; mIdx < FALLBACK_MODELS.length; mIdx++) {
     const model = FALLBACK_MODELS[mIdx];
-    const timeoutMs = mIdx === 0 ? PRIMARY_MODEL_TIMEOUT_MS : FALLBACK_MODEL_TIMEOUT_MS;
+    const timeoutMs = mIdx === 0 ? primaryTimeoutMs : FALLBACK_MODEL_TIMEOUT_MS;
     try {
-      return await invokeGeminiWithModel<T>(model, prompt, systemInstruction, schema, timeoutMs);
+      return await invokeGeminiWithModel<T>(model, input, systemInstruction, schema, timeoutMs);
     } catch (err) {
       lastError = err;
-      // Immediately switch to next backup model on 6s timeout, 404, 503, or 429 without long retries
+      // Immediately switch to next backup model on timeout, 404, 503, or 429 without long retries
       if (isBusyTimeoutOrNotFound(err)) {
         continue;
       }
@@ -796,6 +799,344 @@ Use $...$ / $$...$$ LaTeX for all math, science, and statistical notation.`;
   }
 });
 
+// --- Tool 6A: Camera & PDF Doubt Solver (Pass 1: Read & Step-by-Step Solve) ---
+app.post('/api/ai/doubt-solve', async (req: Request, res: Response) => {
+  try {
+    const {
+      board = 'CBSE',
+      classYear = '12th',
+      stream = 'Science PCM',
+      medium = 'English',
+      questionText = '',
+      extractedPdfText = '',
+      imageBase64 = '',
+      imageMimeType = 'image/jpeg',
+    } = req.body || {};
+
+    const cleanQuestion = typeof questionText === 'string' ? questionText.trim() : '';
+    const cleanPdfText = typeof extractedPdfText === 'string' ? extractedPdfText.trim().slice(0, 8000) : '';
+    const cleanImage = typeof imageBase64 === 'string' ? imageBase64.trim() : '';
+
+    if (!cleanImage && cleanPdfText.length < 5 && cleanQuestion.length < 4) {
+      return res.status(400).json({ error: 'Please upload a photo/PDF or type your question first.' });
+    }
+
+    const rateKey = getClientRateKey(req);
+    const preQuota = await getRemainingQuota(rateKey);
+    if (preQuota.remaining <= 0) {
+      return res.status(429).json({
+        error: `Daily limit of ${DAILY_AI_LIMIT} fresh AI solves reached. Your previously solved doubts remain saved offline!`,
+        dailyLimitReached: true,
+        quota: preQuota,
+      });
+    }
+
+    const schema = {
+      type: 'object',
+      properties: {
+        detectedQuestion: { type: 'string' },
+        subjectHint: { type: 'string' },
+        keyFormula: { type: 'string' },
+        steps: { type: 'array', items: { type: 'string' } },
+        finalAnswer: { type: 'string' },
+      },
+      required: ['detectedQuestion', 'subjectHint', 'keyFormula', 'steps', 'finalAnswer'],
+    };
+
+    const promptText = `You are helping a ${classYear} ${stream} student (${board}, ${medium} medium) solve a doubt from an uploaded photo/PDF or typed prompt.
+${cleanQuestion ? `Student's note/question prompt: ${cleanQuestion}` : ''}
+${cleanPdfText ? `Extracted PDF text:\n"""\n${cleanPdfText}\n"""` : ''}
+
+Instructions:
+1. Extract and state the exact question clearly in detectedQuestion (if there is a diagram/image, describe given values accurately).
+2. State the keyFormula or core rule used (with $...$ LaTeX).
+3. Write clear, numbered step-by-step calculations in steps (each step formatted cleanly with $...$ KaTeX math and ₹ outside math mode for currency).
+4. State the exact finalAnswer (with units/direction if applicable).`;
+
+    const input: GeminiInput = cleanImage
+      ? [
+          {
+            type: 'image',
+            mime_type: typeof imageMimeType === 'string' && imageMimeType ? imageMimeType : 'image/jpeg',
+            data: cleanImage,
+          },
+          { type: 'text', text: promptText },
+        ]
+      : promptText;
+
+    const solution = await callGeminiJson<{
+      detectedQuestion: string;
+      subjectHint: string;
+      keyFormula: string;
+      steps: string[];
+      finalAnswer: string;
+    }>(
+      input,
+      'You are a patient, crystal-clear subject tutor solving textbook and exam questions step-by-step with rigorous math accuracy.',
+      schema,
+      cleanImage ? 10000 : PRIMARY_MODEL_TIMEOUT_MS
+    );
+
+    const quotaCheck = await consumeAiQuota(rateKey);
+
+    return res.json({
+      solution,
+      quota: { remaining: quotaCheck.remaining, used: quotaCheck.used, limit: DAILY_AI_LIMIT },
+    });
+  } catch (err) {
+    return handleAiError(res, err);
+  }
+});
+
+// --- Tool 6B: Camera & PDF Doubt Solver (Pass 2: Independent Verification Audit) ---
+app.post('/api/ai/doubt-verify', async (req: Request, res: Response) => {
+  try {
+    const {
+      board = 'CBSE',
+      classYear = '12th',
+      stream = 'Science PCM',
+      detectedQuestion = '',
+      keyFormula = '',
+      pass1Steps = [],
+      pass1Answer = '',
+      questionText = '',
+      extractedPdfText = '',
+      imageBase64 = '',
+      imageMimeType = 'image/jpeg',
+    } = req.body || {};
+
+    if (!detectedQuestion && !pass1Answer) {
+      return res.status(400).json({ error: 'Missing Pass 1 solution to verify.' });
+    }
+
+    const cleanImage = typeof imageBase64 === 'string' ? imageBase64.trim() : '';
+    const cleanPdfText = typeof extractedPdfText === 'string' ? extractedPdfText.trim().slice(0, 6000) : '';
+
+    const schema = {
+      type: 'object',
+      properties: {
+        verificationStatus: {
+          type: 'string',
+          enum: ['double-verified', 'corrected-and-verified', 'needs-review'],
+        },
+        checks: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              stepCheck: { type: 'string' },
+              passed: { type: 'boolean' },
+            },
+            required: ['stepCheck', 'passed'],
+          },
+        },
+        finalSteps: { type: 'array', items: { type: 'string' } },
+        finalAnswer: { type: 'string' },
+        correctionNote: { type: 'string' },
+        confidenceNote: { type: 'string' },
+      },
+      required: [
+        'verificationStatus',
+        'checks',
+        'finalSteps',
+        'finalAnswer',
+        'correctionNote',
+        'confidenceNote',
+      ],
+    };
+
+    const promptText = `PASS 2 INDEPENDENT AUDIT (${board}, ${classYear}, ${stream}):
+Re-verify every single arithmetic operation, algebraic sign, substitution, formula, and unit for the problem below.
+If an image or PDF text is attached, also verify that no digit, sign, exponent, or MCQ/sub-part requirement was misread.
+
+Detected Question: ${detectedQuestion}
+${questionText ? `Student clue: ${questionText}` : ''}
+${cleanPdfText ? `PDF text excerpt:\n${cleanPdfText.slice(0, 3500)}` : ''}
+Key Formula: ${keyFormula}
+Proposed Pass 1 Steps: ${JSON.stringify(pass1Steps)}
+Proposed Pass 1 Final Answer: ${pass1Answer}
+
+Rules:
+- Recompute the solution independently (or substitute back / sanity-check units and boundary values).
+- Provide 3 to 5 concise audit checks in "checks" (e.g., "Given values match image/text", "Formula & sign convention checked", "Arithmetic & simplification verified", "Units / rounding verified").
+- If everything is 100% accurate, set verificationStatus to "double-verified" and keep finalSteps/finalAnswer clean.
+- If you catch ANY mistake in Pass 1 (even a sign, arithmetic slip, or missing unit), FIX it in finalSteps and finalAnswer, set verificationStatus to "corrected-and-verified", and explain clearly in correctionNote.
+- Use "needs-review" only if the uploaded image/text is too blurry or missing information to be certain.`;
+
+    const input: GeminiInput = cleanImage
+      ? [
+          {
+            type: 'image',
+            mime_type: typeof imageMimeType === 'string' && imageMimeType ? imageMimeType : 'image/jpeg',
+            data: cleanImage,
+          },
+          { type: 'text', text: promptText },
+        ]
+      : promptText;
+
+    const verification = await callGeminiJson<Record<string, unknown>>(
+      input,
+      'You are an ultra-strict mathematics and science exam checker auditing a solution for calculation, sign, and unit errors.',
+      schema,
+      cleanImage ? 10000 : PRIMARY_MODEL_TIMEOUT_MS
+    );
+
+    return res.json({ verification });
+  } catch (err) {
+    return handleAiError(res, err);
+  }
+});
+
+// --- Tool 7: Textbook Index / PDF Chapter Verifier ---
+app.post('/api/ai/verify-syllabus-index', async (req: Request, res: Response) => {
+  try {
+    const {
+      board = 'CBSE',
+      classYear = '12th',
+      stream = 'Science PCM',
+      medium = 'English',
+      subject = '',
+      currentChapters = [],
+      extractedPdfText = '',
+      imageBase64 = '',
+      imageMimeType = 'image/jpeg',
+      customNotes = '',
+    } = req.body || {};
+
+    const cleanSubject = typeof subject === 'string' ? subject.trim() : '';
+    const cleanPdfText = typeof extractedPdfText === 'string' ? extractedPdfText.trim().slice(0, 12000) : '';
+    const cleanImage = typeof imageBase64 === 'string' ? imageBase64.trim() : '';
+    const cleanNotes = typeof customNotes === 'string' ? customNotes.trim() : '';
+
+    if (!cleanSubject || cleanSubject.length < 2) {
+      return res.status(400).json({ error: 'Please select a subject to verify.' });
+    }
+    if (!cleanImage && cleanPdfText.length < 15 && cleanNotes.length < 10) {
+      return res.status(400).json({
+        error: 'Please upload a textbook PDF or Table of Contents / Index photo (or paste the index text).',
+      });
+    }
+
+    const rateKey = getClientRateKey(req);
+    const preQuota = await getRemainingQuota(rateKey);
+    if (preQuota.remaining <= 0) {
+      return res.status(429).json({
+        error: `Daily limit of ${DAILY_AI_LIMIT} fresh AI checks reached. Cached syllabi remain unlimited!`,
+        dailyLimitReached: true,
+        quota: preQuota,
+      });
+    }
+
+    const schema = {
+      type: 'object',
+      properties: {
+        detectedBookTitle: { type: 'string' },
+        matchedCount: { type: 'integer' },
+        missingFromApp: { type: 'array', items: { type: 'string' } },
+        extraInApp: { type: 'array', items: { type: 'string' } },
+        summary: { type: 'string' },
+        verifiedChapters: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              title: { type: 'string' },
+              weightageHint: { type: 'string' },
+              estimatedHours: { type: 'number' },
+              verifiedFromTextbook: { type: 'boolean' },
+            },
+            required: ['title', 'weightageHint', 'estimatedHours', 'verifiedFromTextbook'],
+          },
+        },
+      },
+      required: [
+        'detectedBookTitle',
+        'matchedCount',
+        'missingFromApp',
+        'extraInApp',
+        'summary',
+        'verifiedChapters',
+      ],
+    };
+
+    const existingTitles = Array.isArray(currentChapters)
+      ? currentChapters.map((c: { title?: string } | string) => (typeof c === 'string' ? c : c?.title || '')).filter(Boolean)
+      : [];
+
+    const promptText = `Verify and fix the chapter list for:
+Board: ${board} | Class/Year: ${classYear} | Stream: ${stream} | Medium: ${medium} | Subject: ${cleanSubject}
+
+Current App Chapters: ${JSON.stringify(existingTitles)}
+${cleanNotes ? `Student Note: ${cleanNotes}` : ''}
+${cleanPdfText ? `Extracted Textbook PDF / Index Text:\n"""\n${cleanPdfText}\n"""` : ''}
+
+Instructions:
+1. Read the Table of Contents / chapter headings from the attached textbook index image and/or extracted PDF text.
+2. Compare against Current App Chapters:
+   - Count how many chapters match (matchedCount).
+   - List chapters present in the textbook index that were missing or misnamed in Current App Chapters (missingFromApp).
+   - List deleted/extra chapters that appeared in Current App Chapters but NOT in the uploaded textbook (extraInApp).
+3. Produce the clean, ordered verifiedChapters array matching the real textbook (keeping realistic board weightageHint and estimatedHours 1.5 to 6).
+4. Write a concise, friendly 1-2 line summary explaining what matched or got fixed.`;
+
+    const input: GeminiInput = cleanImage
+      ? [
+          {
+            type: 'image',
+            mime_type: typeof imageMimeType === 'string' && imageMimeType ? imageMimeType : 'image/jpeg',
+            data: cleanImage,
+          },
+          { type: 'text', text: promptText },
+        ]
+      : promptText;
+
+    const verification = await callGeminiJson<{
+      detectedBookTitle: string;
+      matchedCount: number;
+      missingFromApp: string[];
+      extraInApp: string[];
+      summary: string;
+      verifiedChapters: Array<{
+        title: string;
+        weightageHint: string;
+        estimatedHours: number;
+        verifiedFromTextbook: boolean;
+      }>;
+    }>(
+      input,
+      'You are an Indian school board textbook and syllabus verification specialist.',
+      schema,
+      cleanImage ? 10000 : PRIMARY_MODEL_TIMEOUT_MS
+    );
+
+    const quotaCheck = await consumeAiQuota(rateKey);
+
+    if (Array.isArray(verification.verifiedChapters) && verification.verifiedChapters.length > 0) {
+      const cacheKey = makeCacheKey([board, classYear, stream, medium, cleanSubject]);
+      await writeSharedCache('syllabus_cache', {
+        cache_key: cacheKey,
+        board,
+        class_year: classYear,
+        stream,
+        medium,
+        subject: cleanSubject,
+        chapters: verification.verifiedChapters.map((c) => ({
+          title: c.title,
+          weightageHint: c.weightageHint,
+          estimatedHours: Number(c.estimatedHours) || 3,
+        })),
+      });
+    }
+
+    return res.json({
+      verification,
+      quota: { remaining: quotaCheck.remaining, used: quotaCheck.used, limit: DAILY_AI_LIMIT },
+    });
+  } catch (err) {
+    return handleAiError(res, err);
+  }
+});
+
 // --- SEO Routes: sitemap.xml & robots.txt ---
 app.get('/robots.txt', (req: Request, res: Response) => {
   const baseUrl = process.env.APP_URL || `${req.protocol}://${req.get('host')}`;
@@ -807,6 +1148,8 @@ app.get('/sitemap.xml', (req: Request, res: Response) => {
   const routes = [
     '/',
     '/exam-planner',
+    '/textbooks',
+    '/doubt-solver',
     '/mock-tests',
     '/quiz-maker',
     '/pomodoro',

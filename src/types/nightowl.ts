@@ -52,6 +52,17 @@ export interface DisplayPreferences {
   blueLightFilter: boolean;
   blueLightIntensity: number;
   uiLanguage: UiLanguage;
+  funnyReminders: boolean;
+}
+
+export interface FeedbackEntry {
+  id: string;
+  rating: 1 | 2 | 3 | 4 | 5;
+  ratingLabel: string;
+  tags: string[];
+  message: string;
+  uiLanguage: UiLanguage;
+  createdAt: string;
 }
 
 export interface CourseSubjectsConfig {
@@ -200,3 +211,44 @@ export interface AttendanceSubject {
   total: number;
   targetPercent: number;
 }
+
+// Tool 6: Camera & PDF Doubt Solver (Two-Pass Verified)
+export interface DoubtStepCheck {
+  stepCheck: string;
+  passed: boolean;
+}
+
+export interface DoubtSolution {
+  id: string;
+  detectedQuestion: string;
+  subjectHint: string;
+  keyFormula: string;
+  pass1Steps: string[];
+  pass1Answer: string;
+  finalSteps: string[];
+  finalAnswer: string;
+  verificationStatus: 'double-verified' | 'corrected-and-verified' | 'needs-review';
+  checks: DoubtStepCheck[];
+  correctionNote: string;
+  confidenceNote: string;
+  sourceType: 'photo' | 'pdf' | 'text';
+  createdAt: string;
+}
+
+// Tool 7: Auto-Syllabus & Textbook Verifier
+export interface VerifiedChapterItem {
+  title: string;
+  weightageHint: string;
+  estimatedHours: number;
+  verifiedFromTextbook?: boolean;
+}
+
+export interface TextbookVerificationResult {
+  detectedBookTitle: string;
+  matchedCount: number;
+  missingFromApp: string[];
+  extraInApp: string[];
+  summary: string;
+  verifiedChapters: VerifiedChapterItem[];
+}
+

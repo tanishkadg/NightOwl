@@ -2,7 +2,9 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight,
+  BookOpen,
   CalendarCheck,
+  Camera,
   CheckCircle2,
   FileCheck2,
   Layers,
@@ -15,24 +17,6 @@ import { OwlMascot } from '../components/OwlMascot';
 import { AdSlot } from '../components/AdSlot';
 import { SeoFaq } from '../components/SeoFaq';
 
-const HOME_FAQS = [
-  {
-    question: 'Is NightOwl really free without login walls?',
-    answer:
-      'Yes. All 5 tools—Exam Planner, Mock Tests & PYQs, Flashcards & Quiz, Pomodoro Room, and Attendance Calculator—work immediately with zero login walls. Your plans and Mistake Vault save locally on your device, with optional Google Cloud backup.',
-  },
-  {
-    question: 'Which Indian boards and college streams are supported?',
-    answer:
-      'NightOwl supports CBSE, ICSE, Maharashtra State Board, UP Board, Bihar Board, Rajasthan, Gujarat, Tamil Nadu, Karnataka, West Bengal, and University/College courses across Science (PCM/PCB), Commerce, Arts/Humanities, and Engineering.',
-  },
-  {
-    question: 'Does NightOwl work offline during travel or late-night study?',
-    answer:
-      'Yes. NightOwl is an installable Progressive Web App (PWA). Your saved exam timetables, flashcard decks, Pomodoro timer, Web Audio ambient sounds, and attendance tracker work completely offline.',
-  },
-];
-
 export const HomePage: React.FC = () => {
   const { prefs, examPlans, mistakeVault, decks, pomodoroStats } = useStudy();
   const copy = t(prefs.uiLanguage);
@@ -40,13 +24,25 @@ export const HomePage: React.FC = () => {
   usePageSeo({
     title: 'NightOwl – Free Smart Study Toolkit for Students',
     description:
-      'Free, offline-ready study toolkit for CBSE, ICSE, State Board & College students: smart exam planner, board mock tests & PYQs, notes-to-flashcards, Pomodoro room & attendance calculator.',
-    faqs: HOME_FAQS,
+      'Free, offline-ready study toolkit for CBSE, ICSE, State Board & College students: smart exam planner, textbooks & syllabus verifier, camera & PDF doubt solver, board mock tests & PYQs, flashcards, Pomodoro & attendance calculator.',
+    faqs: [...copy.homeFaqs],
   });
 
   const activeMistakesCount = mistakeVault.filter((m) => !m.mastered).length;
 
   const tools = [
+    {
+      to: '/doubt-solver',
+      title: copy.tools.doubtTitle,
+      desc: copy.tools.doubtDesc,
+      icon: Camera,
+    },
+    {
+      to: '/textbooks',
+      title: copy.tools.textbooksTitle,
+      desc: copy.tools.textbooksDesc,
+      icon: BookOpen,
+    },
     {
       to: '/exam-planner',
       title: copy.tools.plannerTitle,
@@ -80,10 +76,10 @@ export const HomePage: React.FC = () => {
   ];
 
   const stats = [
-    { label: 'Plans', value: examPlans.length, accent: false },
-    { label: 'Mistake Vault', value: activeMistakesCount, accent: false },
-    { label: 'Decks', value: decks.length, accent: false },
-    { label: 'Focus Time', value: `${pomodoroStats.totalMinutes}m`, accent: true },
+    { label: copy.stats.plans, value: examPlans.length, accent: false },
+    { label: copy.stats.vault, value: activeMistakesCount, accent: false },
+    { label: copy.stats.decks, value: decks.length, accent: false },
+    { label: copy.stats.focus, value: `${pomodoroStats.totalMinutes}m`, accent: true },
   ];
 
   return (
@@ -176,7 +172,7 @@ export const HomePage: React.FC = () => {
 
       <AdSlot slotLabel="NightOwl Study Toolkit Sponsor" />
 
-      <SeoFaq faqs={HOME_FAQS} />
+      <SeoFaq faqs={[...copy.homeFaqs]} />
     </div>
   );
 };

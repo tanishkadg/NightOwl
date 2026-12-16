@@ -1,7 +1,10 @@
 import React, { useState } from 'react';
 import { Link, NavLink } from 'react-router-dom';
 import {
+  BellRing,
+  BookOpen,
   CalendarCheck,
+  Camera,
   Check,
   CheckCircle2,
   Cloud,
@@ -9,13 +12,16 @@ import {
   FileCheck2,
   GraduationCap,
   Layers,
+  MessageSquareHeart,
   Palette,
   Plus,
   Settings,
+  Sparkles,
   Timer,
   X,
 } from 'lucide-react';
 import { useStudy } from '../context/StudyContext';
+import { getTodayNudgeCount } from '../lib/notifications';
 import { t } from '../lib/i18n';
 import { isSupabaseConfigured, signInWithGoogle, signOutUser } from '../lib/supabase';
 import type {
@@ -26,6 +32,7 @@ import type {
   StreamOption,
   ThemeId,
 } from '../types/nightowl';
+import { FeedbackModal } from './FeedbackModal';
 import { PWAInstallButton } from './PWAControls';
 
 const THEMES: Array<{ id: ThemeId; label: string; bg: string; accent: string; dark: boolean }> = [
@@ -103,6 +110,10 @@ export const Navbar: React.FC = () => {
     toggleCourseSubject,
     addCustomCourseSubject,
     resetCourseSubjects,
+    setFeedbackModalOpen,
+    notificationPermission,
+    toggleFunnyReminders,
+    sendTestFunnyNotification,
   } = useStudy();
   const [cloudMessage, setCloudMessage] = useState<string | null>(null);
   const [customSubjectInput, setCustomSubjectInput] = useState('');
@@ -117,6 +128,8 @@ export const Navbar: React.FC = () => {
 
   const navItems = [
     { to: '/exam-planner', label: copy.nav.planner, short: 'Planner', icon: CalendarCheck },
+    { to: '/textbooks', label: copy.nav.textbooks, short: 'Books', icon: BookOpen },
+    { to: '/doubt-solver', label: copy.nav.doubt, short: 'Doubt', icon: Camera },
     { to: '/mock-tests', label: copy.nav.mocks, short: 'Mocks', icon: FileCheck2 },
     { to: '/quiz-maker', label: copy.nav.quizzes, short: 'Quiz', icon: Layers },
     { to: '/pomodoro', label: copy.nav.pomodoro, short: 'Focus', icon: Timer },
@@ -133,7 +146,7 @@ export const Navbar: React.FC = () => {
   return (
     <>
       <header className="no-print sticky top-0 z-40 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/90 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-6">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-4">
           {/* Zone 1: Brand Wordmark with Uploaded NightOwl Emblem */}
           <Link
             to="/"
@@ -149,8 +162,11 @@ export const Navbar: React.FC = () => {
             <span>NightOwl</span>
           </Link>
 
-          {/* Zone 2: 5 Concise Single-Line Links */}
-          <nav aria-label="Primary tools" className="hidden md:flex items-center gap-6 text-sm font-medium">
+          {/* Zone 2: Concise Single-Line Tool Links */}
+          <nav
+            aria-label="Primary tools"
+            className="hidden md:flex items-center gap-4 lg:gap-5 text-xs lg:text-sm font-medium overflow-x-auto no-scrollbar"
+          >
             {navItems.map((item) => (
               <NavLink
                 key={item.to}
@@ -183,9 +199,9 @@ export const Navbar: React.FC = () => {
         </div>
       </header>
 
-      {/* Compact Active Profile Badge under Header */}
+      {/* Compact Active Profile Badge + Quick Vibe Toggle under Header */}
       <div className="no-print border-b border-[var(--border-hairline)]/70 bg-[var(--bg-surface)]/50">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2 flex items-center justify-between gap-3">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
             onClick={() => openSettings('profile')}
@@ -201,18 +217,51 @@ export const Navbar: React.FC = () => {
             <span>{profile.medium}</span>
             <span aria-hidden="true" className="text-[var(--text-muted)]">•</span>
             <span className="font-semibold text-[var(--accent)] underline underline-offset-2">
-              Edit
+              {copy.editLabel}
             </span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => openSettings('display')}
-            className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer shrink-0"
-          >
-            <Eye className="w-3 h-3 text-[var(--accent)]" />
-            <span>Eye Shield {prefs.blueLightFilter ? 'On' : 'Off'}</span>
-          </button>
+          <div className="flex items-center gap-3 shrink-0">
+            <div
+              role="group"
+              aria-label="Language vibe toggle"
+              className="inline-flex items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-0.5 text-[11px] font-semibold"
+            >
+              <button
+                type="button"
+                onClick={() => setPrefs((p) => ({ ...p, uiLanguage: 'en' }))}
+                className={`px-2 py-0.5 rounded-md cursor-pointer transition-colors ${
+                  prefs.uiLanguage === 'en'
+                    ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                EN
+              </button>
+              <button
+                type="button"
+                onClick={() => setPrefs((p) => ({ ...p, uiLanguage: 'hinglish' }))}
+                className={`px-2 py-0.5 rounded-md cursor-pointer transition-colors ${
+                  prefs.uiLanguage === 'hinglish'
+                    ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                Hinglish
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => openSettings('display')}
+              className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors cursor-pointer shrink-0"
+            >
+              <Eye className="w-3 h-3 text-[var(--accent)]" />
+              <span>
+                {copy.eyeShieldLabel} {prefs.blueLightFilter ? copy.on : copy.off}
+              </span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -221,7 +270,7 @@ export const Navbar: React.FC = () => {
         aria-label="Mobile tool navigation"
         className="no-print md:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-[var(--border-hairline)] bg-[var(--bg-canvas)]/95 backdrop-blur-md"
       >
-        <div className="grid grid-cols-5 h-14">
+        <div className="flex items-center overflow-x-auto no-scrollbar h-14 px-1">
           {navItems.map((item) => {
             const Icon = item.icon;
             return (
@@ -229,7 +278,7 @@ export const Navbar: React.FC = () => {
                 key={item.to}
                 to={item.to}
                 className={({ isActive }) =>
-                  `flex flex-col items-center justify-center min-h-[44px] text-[10px] font-medium transition-colors ${
+                  `min-w-[66px] flex-1 shrink-0 flex flex-col items-center justify-center min-h-[44px] text-[10px] font-medium transition-colors ${
                     isActive ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
                   }`
                 }
@@ -451,24 +500,37 @@ export const Navbar: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--border-hairline)]">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDisplayModalOpen(false);
-                      setCloudModalOpen(true);
-                    }}
-                    className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer min-h-[40px]"
-                  >
-                    <Cloud className="w-3.5 h-3.5 text-[var(--accent)]" />
-                    <span>{user ? `Synced (${user.email?.split('@')[0]})` : 'Optional Cloud Sync'}</span>
-                  </button>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-hairline)]">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDisplayModalOpen(false);
+                        setCloudModalOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer min-h-[40px]"
+                    >
+                      <Cloud className="w-3.5 h-3.5 text-[var(--accent)]" />
+                      <span>{user ? `Synced (${user.email?.split('@')[0]})` : copy.cloudSync}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDisplayModalOpen(false);
+                        setFeedbackModalOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--accent)]/60 cursor-pointer min-h-[40px]"
+                    >
+                      <MessageSquareHeart className="w-3.5 h-3.5 text-[var(--accent)]" />
+                      <span>{copy.feedback.buttonLabel}</span>
+                    </button>
+                  </div>
                   <button
                     type="button"
                     onClick={() => setDisplayModalOpen(false)}
                     className="rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-bold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] cursor-pointer min-h-[40px]"
                   >
-                    Done
+                    Sorted!
                   </button>
                 </div>
               </div>
@@ -640,11 +702,61 @@ export const Navbar: React.FC = () => {
                   </div>
                 </div>
 
+                {/* Funny Daily Study Reminders */}
+                <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-4 py-3.5 space-y-3">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="flex items-center gap-3">
+                      <BellRing className="w-5 h-5 text-[var(--accent)] shrink-0" />
+                      <div>
+                        <div className="text-sm font-semibold text-[var(--text-primary)]">
+                          {copy.reminders.title}
+                        </div>
+                        <div className="text-xs text-[var(--text-muted)]">
+                          {copy.reminders.subtitle}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={prefs.funnyReminders}
+                      onClick={() => void toggleFunnyReminders()}
+                      className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 min-h-[40px] ${
+                        prefs.funnyReminders
+                          ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                          : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
+                      }`}
+                    >
+                      {prefs.funnyReminders ? copy.on : copy.off}
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <span className="text-[11px] text-[var(--text-muted)]">
+                      {notificationPermission === 'denied'
+                        ? copy.reminders.blockedStatus
+                        : notificationPermission === 'unsupported'
+                          ? copy.reminders.unsupportedStatus
+                          : prefs.funnyReminders
+                            ? `${copy.reminders.activeStatus} · ${getTodayNudgeCount()}/2 today`
+                            : 'Off right now'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void sendTestFunnyNotification()}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--accent)] cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-[var(--accent)]" />
+                      <span>{copy.reminders.testBtn}</span>
+                    </button>
+                  </div>
+                </div>
+
                 {/* UI Language Toggle */}
                 <div className="flex items-center justify-between gap-4 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-4 py-3.5">
                   <div>
-                    <div className="text-sm font-semibold text-[var(--text-primary)]">Interface Language</div>
-                    <div className="text-xs text-[var(--text-muted)]">Switch labels between English and Hinglish</div>
+                    <div className="text-sm font-semibold text-[var(--text-primary)]">Bestie Vibe Language</div>
+                    <div className="text-xs text-[var(--text-muted)]">Switch NightOwl between English and Hinglish</div>
                   </div>
                   <div className="flex items-center gap-1 p-1 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)]">
                     {(['en', 'hinglish'] as const).map((lang) => (
@@ -664,19 +776,32 @@ export const Navbar: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Cloud Sync + PWA Install */}
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--border-hairline)]">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDisplayModalOpen(false);
-                      setCloudModalOpen(true);
-                    }}
-                    className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer min-h-[40px]"
-                  >
-                    <Cloud className="w-3.5 h-3.5 text-[var(--accent)]" />
-                    <span>{user ? `Synced (${user.email?.split('@')[0]})` : 'Optional Cloud Sync'}</span>
-                  </button>
+                {/* Feedback + Cloud Sync + PWA Install */}
+                <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-[var(--border-hairline)]">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDisplayModalOpen(false);
+                        setFeedbackModalOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--accent)]/60 cursor-pointer min-h-[40px]"
+                    >
+                      <MessageSquareHeart className="w-3.5 h-3.5 text-[var(--accent)]" />
+                      <span>{copy.feedback.buttonLabel}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDisplayModalOpen(false);
+                        setCloudModalOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer min-h-[40px]"
+                    >
+                      <Cloud className="w-3.5 h-3.5 text-[var(--accent)]" />
+                      <span>{user ? `Synced (${user.email?.split('@')[0]})` : copy.cloudSync}</span>
+                    </button>
+                  </div>
                   <PWAInstallButton />
                 </div>
               </div>
@@ -755,6 +880,8 @@ export const Navbar: React.FC = () => {
           </div>
         </div>
       )}
+
+      <FeedbackModal />
     </>
   );
 };

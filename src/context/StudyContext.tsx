@@ -6,12 +6,21 @@ import type {
   CourseSubjectsConfig,
   DisplayPreferences,
   ExamPlan,
+  FeedbackEntry,
   MistakeItem,
   PomodoroStats,
   StudentProfile,
   StudyDeck,
 } from '../types/nightowl';
-import { apiGet, readStorage, writeStorage } from '../lib/storage';
+import { getLocalQuota } from '../lib/geminiClient';
+import { readStorage, writeStorage } from '../lib/storage';
+import {
+  dispatchBrowserNotification,
+  getNotificationPermissionState,
+  maybeSendDailyFunnyNudge,
+  pickNextStudyNudge,
+  requestReminderPermission,
+} from '../lib/notifications';
 import { getCourseKey, getCoursePresetSubjects, getDefaultSelectedSubjects } from '../lib/subjects';
 import { getSupabaseClient, loadStudyDataFromCloud, syncStudyDataToCloud } from '../lib/supabase';
 
@@ -29,6 +38,7 @@ const DEFAULT_PREFS: DisplayPreferences = {
   blueLightFilter: false,
   blueLightIntensity: 55,
   uiLanguage: 'en',
+  funnyReminders: false,
 };
 
 const DEFAULT_POMODORO: PomodoroStats = {
@@ -71,6 +81,16 @@ interface StudyContextValue {
   settingsTab: 'profile' | 'display';
   setSettingsTab: React.Dispatch<React.SetStateAction<'profile' | 'display'>>;
   openSettings: (tab?: 'profile' | 'display') => void;
+  feedbackModalOpen: boolean;
+  setFeedbackModalOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  feedbackEntries: FeedbackEntry[];
+  addFeedback: (entry: Omit<FeedbackEntry, 'id' | 'createdAt'>) => void;
+  deleteFeedback: (id: string) => void;
+  notificationPermission: NotificationPermission | 'unsupported';
+  toggleFunnyReminders: () => Promise<void>;
+  sendTestFunnyNotification: () => Promise<void>;
+  reminderToast: { title: string; body: string; nativeSent: boolean } | null;
+  dismissReminderToast: () => void;
   availableSubjects: string[];
   activeSubjects: string[];
   toggleCourseSubject: (subjectName: string) => void;
@@ -93,19 +113,87 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [attendanceSubjects, setAttendanceSubjects] = useState<AttendanceSubject[]>(() =>
     readStorage('nightowl_attendance', DEFAULT_ATTENDANCE)
   );
-  const [quota, setQuota] = useState<AiQuotaInfo>({ remaining: 8, used: 0, limit: 8 });
+  const [quota, setQuota] = useState<AiQuotaInfo>(() => getLocalQuota());
   const [user, setUser] = useState<User | null>(null);
   const [cloudModalOpen, setCloudModalOpen] = useState(false);
   const [displayModalOpen, setDisplayModalOpen] = useState(false);
+  const [feedbackModalOpen, setFeedbackModalOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<'profile' | 'display'>('profile');
   const [courseSubjectsMap, setCourseSubjectsMap] = useState<Record<string, CourseSubjectsConfig>>(() =>
     readStorage('nightowl_course_subjects', {})
   );
+  const [feedbackEntries, setFeedbackEntries] = useState<FeedbackEntry[]>(() =>
+    readStorage('nightowl_feedback', [])
+  );
+  const [notificationPermission, setNotificationPermission] = useState<NotificationPermission | 'unsupported'>(() =>
+    getNotificationPermissionState()
+  );
+  const [reminderToast, setReminderToast] = useState<{ title: string; body: string; nativeSent: boolean } | null>(null);
 
   const openSettings = useCallback((tab: 'profile' | 'display' = 'profile') => {
     setSettingsTab(tab);
     setDisplayModalOpen(true);
   }, []);
+
+  const dismissReminderToast = useCallback(() => {
+    setReminderToast(null);
+  }, []);
+
+  const addFeedback = useCallback(
+    (entry: Omit<FeedbackEntry, 'id' | 'createdAt'>) => {
+      const next: FeedbackEntry = {
+        ...entry,
+        id: `fb-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        createdAt: new Date().toISOString(),
+      };
+      setFeedbackEntries((prev) => [next, ...prev]);
+    },
+    []
+  );
+
+  const deleteFeedback = useCallback((id: string) => {
+    setFeedbackEntries((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const toggleFunnyReminders = useCallback(async () => {
+    if (prefs.funnyReminders) {
+      setPrefs((p) => ({ ...p, funnyReminders: false }));
+      return;
+    }
+    const perm = await requestReminderPermission();
+    setNotificationPermission(perm);
+    if (perm === 'granted') {
+      setPrefs((p) => ({ ...p, funnyReminders: true }));
+    } else if (perm === 'denied') {
+      setPrefs((p) => ({ ...p, funnyReminders: false }));
+      setReminderToast({
+        title: prefs.uiLanguage === 'hinglish' ? 'Notifications Blocked Hain' : 'Notifications Blocked',
+        body:
+          prefs.uiLanguage === 'hinglish'
+            ? 'Browser settings mein Notifications allow kar de bhai, tabhi daily nudges aayenge!'
+            : 'Allow notifications in your browser site settings so NightOwl can send daily nudges!',
+        nativeSent: false,
+      });
+    } else {
+      // Unsupported (e.g., restricted iframe): allow preference toggle & show in-app toast
+      setPrefs((p) => ({ ...p, funnyReminders: true }));
+    }
+  }, [prefs.funnyReminders, prefs.uiLanguage]);
+
+  const sendTestFunnyNotification = useCallback(async () => {
+    let perm = getNotificationPermissionState();
+    if (perm === 'default') {
+      perm = await requestReminderPermission();
+    }
+    setNotificationPermission(perm);
+    const { nudge } = pickNextStudyNudge(prefs.uiLanguage);
+    const nativeSent = await dispatchBrowserNotification(nudge);
+    setReminderToast({
+      title: nudge.title,
+      body: nudge.body,
+      nativeSent,
+    });
+  }, [prefs.uiLanguage]);
 
   const courseKey = getCourseKey(profile);
   const presetSubjects = useMemo(() => getCoursePresetSubjects(profile), [profile]);
@@ -266,6 +354,53 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   useEffect(() => writeStorage('nightowl_decks', decks), [decks]);
   useEffect(() => writeStorage('nightowl_pomodoro', pomodoroStats), [pomodoroStats]);
   useEffect(() => writeStorage('nightowl_attendance', attendanceSubjects), [attendanceSubjects]);
+  useEffect(() => writeStorage('nightowl_feedback', feedbackEntries), [feedbackEntries]);
+
+  // Run daily funny study reminder check (max 1-2 per day when enabled & granted)
+  useEffect(() => {
+    if (!prefs.funnyReminders) return;
+    let cancelled = false;
+
+    const checkAndNotify = async () => {
+      if (cancelled) return;
+      const result = await maybeSendDailyFunnyNudge(prefs.funnyReminders, prefs.uiLanguage);
+      if (result.sent && result.nudge && !cancelled) {
+        setReminderToast({
+          title: result.nudge.title,
+          body: result.nudge.body,
+          nativeSent: true,
+        });
+      }
+    };
+
+    const initialTimer = window.setTimeout(() => {
+      void checkAndNotify();
+    }, 4000);
+    const interval = window.setInterval(() => {
+      void checkAndNotify();
+    }, 5 * 60 * 1000);
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void checkAndNotify();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(initialTimer);
+      window.clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [prefs.funnyReminders, prefs.uiLanguage]);
+
+  // Auto-dismiss in-app reminder toast after 6.5s
+  useEffect(() => {
+    if (!reminderToast) return;
+    const timer = window.setTimeout(() => setReminderToast(null), 6500);
+    return () => window.clearTimeout(timer);
+  }, [reminderToast]);
 
   // Keep Attendance subjects aligned with the student's chosen subjects while preserving lecture counts
   useEffect(() => {
@@ -293,12 +428,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [activeSubjects]);
 
   const refreshQuota = useCallback(async () => {
-    try {
-      const q = await apiGet<AiQuotaInfo>('/api/quota');
-      setQuota(q);
-    } catch {
-      // Offline or unavailable
-    }
+    setQuota(getLocalQuota());
   }, []);
 
   useEffect(() => {
@@ -423,6 +553,16 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         settingsTab,
         setSettingsTab,
         openSettings,
+        feedbackModalOpen,
+        setFeedbackModalOpen,
+        feedbackEntries,
+        addFeedback,
+        deleteFeedback,
+        notificationPermission,
+        toggleFunnyReminders,
+        sendTestFunnyNotification,
+        reminderToast,
+        dismissReminderToast,
         availableSubjects,
         activeSubjects,
         toggleCourseSubject,
@@ -432,6 +572,40 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     >
       {children}
       {prefs.blueLightFilter && <div className="blue-light-overlay" aria-hidden="true" />}
+      {reminderToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="no-print fixed bottom-20 md:bottom-5 right-4 z-[60] max-w-sm rounded-2xl border border-[var(--accent)]/60 bg-[var(--bg-surface)] p-4 shadow-2xl flex items-start gap-3"
+        >
+          <img
+            src="/nightowl-emblem.png"
+            alt=""
+            className="w-9 h-9 rounded-xl border border-[var(--border-hairline)] bg-[#0d162a] shrink-0 object-cover"
+          />
+          <div className="flex-1 min-w-0">
+            <div className="text-xs font-bold text-[var(--accent)]">{reminderToast.title}</div>
+            <p className="mt-0.5 text-xs text-[var(--text-primary)] leading-relaxed">{reminderToast.body}</p>
+            <div className="mt-1 text-[10px] text-[var(--text-muted)]">
+              {reminderToast.nativeSent
+                ? prefs.uiLanguage === 'hinglish'
+                  ? 'Browser notification bhi bhej diya!'
+                  : 'Browser notification sent!'
+                : prefs.uiLanguage === 'hinglish'
+                  ? 'In-app nudge preview'
+                  : 'In-app nudge preview'}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={dismissReminderToast}
+            aria-label="Dismiss notification"
+            className="text-xs font-bold text-[var(--text-muted)] hover:text-[var(--text-primary)] px-1.5 py-0.5 cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+      )}
     </StudyContext.Provider>
   );
 };

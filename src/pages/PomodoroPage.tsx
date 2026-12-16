@@ -11,6 +11,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { useStudy } from '../context/StudyContext';
+import { t } from '../lib/i18n';
 import { getSupabaseClient } from '../lib/supabase';
 import { getClientId } from '../lib/storage';
 import { usePageSeo } from '../lib/seo';
@@ -55,12 +56,13 @@ export const PomodoroPage: React.FC = () => {
     faqs: POMODORO_FAQS,
   });
 
-  const { pomodoroStats, setPomodoroStats } = useStudy();
+  const { prefs, pomodoroStats, setPomodoroStats } = useStudy();
+  const pm = t(prefs.uiLanguage).pomodoro;
 
   const [focusMins, setFocusMins] = useState(25);
   const [breakMins, setBreakMins] = useState(5);
   const [phase, setPhase] = useState<'focus' | 'break'>('focus');
-  const [taskLabel, setTaskLabel] = useState('Physics — Chapter Revision');
+  const [taskLabel, setTaskLabel] = useState('One more chapter before sleep');
   const [running, setRunning] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(25 * 60);
   const [fullscreen, setFullscreen] = useState(false);
@@ -393,17 +395,17 @@ export const PomodoroPage: React.FC = () => {
           <div className="no-print mb-6 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
             <div>
               <p className="text-xs font-medium text-[var(--accent)] mb-1">
-                Deep Focus · Timestamp Accurate · Web Audio Synthesis
+                {pm.tag}
               </p>
               <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[var(--text-primary)]">
-                Pomodoro Study Room & Streak Tracker
+                {pm.title}
               </h1>
             </div>
 
             <div className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)]">
               <Users className="w-4 h-4 text-[var(--accent)]" />
               <span className="font-mono-nums">
-                {presenceLive ? `${owlsOnline} owls studying right now` : '1 owl (you)'}
+                {presenceLive ? `${owlsOnline} ${pm.owlsPlural}` : pm.owlsSingle}
               </span>
             </div>
           </div>
@@ -423,7 +425,7 @@ export const PomodoroPage: React.FC = () => {
                       : 'text-[var(--text-secondary)]'
                   }`}
                 >
-                  Focus ({focusMins}m)
+                  {pm.focusLabel} ({focusMins}m)
                 </button>
                 <button
                   type="button"
@@ -434,7 +436,7 @@ export const PomodoroPage: React.FC = () => {
                       : 'text-[var(--text-secondary)]'
                   }`}
                 >
-                  Break ({breakMins}m)
+                  {pm.breakLabel} ({breakMins}m)
                 </button>
               </div>
 
@@ -464,7 +466,7 @@ export const PomodoroPage: React.FC = () => {
 
             {celebrating && (
               <p className="mt-2 text-xs font-semibold text-[var(--status-ok)]">
-                Session complete! Streak & heatmap updated.
+                {pm.celebrateMsg}
               </p>
             )}
 
@@ -477,7 +479,7 @@ export const PomodoroPage: React.FC = () => {
               value={taskLabel}
               onChange={(e) => setTaskLabel(e.target.value)}
               aria-label="Current study task label"
-              placeholder="What are you studying right now?"
+              placeholder={pm.taskPlaceholder}
               className="mt-5 w-full max-w-md text-center rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-4 py-2 text-sm text-[var(--text-primary)] focus:outline-2 focus:outline-[var(--accent)]"
             />
 
@@ -488,7 +490,7 @@ export const PomodoroPage: React.FC = () => {
                 className="inline-flex items-center gap-2 rounded-2xl bg-[var(--accent)] px-7 py-3.5 text-sm font-bold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] transition-colors cursor-pointer min-h-[48px]"
               >
                 {running ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
-                <span>{running ? 'Pause' : 'Start Focus'}</span>
+                <span>{running ? pm.pauseBtn : pm.startBtn}</span>
               </button>
               <button
                 type="button"
@@ -497,7 +499,7 @@ export const PomodoroPage: React.FC = () => {
                 className="inline-flex items-center gap-2 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-4 py-3.5 text-sm font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer min-h-[48px]"
               >
                 <RotateCcw className="w-4 h-4" />
-                <span>Reset</span>
+                <span>{pm.resetBtn}</span>
               </button>
             </div>
 
@@ -548,8 +550,8 @@ export const PomodoroPage: React.FC = () => {
             <section className="rounded-3xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 sm:p-6 space-y-4">
               <div className="flex items-center justify-between">
                 <div>
-                  <h2 className="text-base font-bold text-[var(--text-primary)]">Ambient Sound Mixer</h2>
-                  <p className="text-xs text-[var(--text-muted)]">Synthesized live via Web Audio · Zero MP3 downloads</p>
+                  <h2 className="text-base font-bold text-[var(--text-primary)]">{pm.mixerTitle}</h2>
+                  <p className="text-xs text-[var(--text-muted)]">{pm.mixerSub}</p>
                 </div>
                 <button
                   type="button"
@@ -563,10 +565,10 @@ export const PomodoroPage: React.FC = () => {
 
               {(
                 [
-                  { key: 'rain', label: 'Night Rain', desc: 'Filtered gentle rainfall' },
-                  { key: 'brown', label: 'Brown Noise', desc: 'Deep low-rumble focus blanket' },
-                  { key: 'white', label: 'White Noise', desc: 'Crisp room-masking hiss' },
-                  { key: 'binaural', label: 'Soft Binaural Drone', desc: '180Hz / 186Hz alpha hum' },
+                  { key: 'rain', label: 'Hostel Window Rain', desc: 'Filtered gentle rainfall' },
+                  { key: 'brown', label: 'Deep Brown Noise', desc: 'Rumble blanket for noisy rooms' },
+                  { key: 'white', label: 'Fan / White Noise', desc: 'Crisp background-masking hum' },
+                  { key: 'binaural', label: 'Zen Brain Hum', desc: '180Hz / 186Hz alpha focus' },
                 ] as const
               ).map((track) => (
                 <label key={track.key} className="block space-y-1.5">
@@ -594,7 +596,7 @@ export const PomodoroPage: React.FC = () => {
 
             {/* Streak Stats & Activity Heatmap */}
             <section className="rounded-3xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 sm:p-6 space-y-4">
-              <h2 className="text-base font-bold text-[var(--text-primary)]">Study Streak & Activity</h2>
+              <h2 className="text-base font-bold text-[var(--text-primary)]">{pm.streakTitle}</h2>
 
               <div className="grid grid-cols-3 gap-3 text-center">
                 <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3">
@@ -618,7 +620,7 @@ export const PomodoroPage: React.FC = () => {
               </div>
 
               <div>
-                <div className="text-[11px] text-[var(--text-muted)] mb-2">Last 12 Weeks Focus Heatmap</div>
+                <div className="text-[11px] text-[var(--text-muted)] mb-2">{pm.heatmapLabel}</div>
                 <div className="grid grid-cols-12 gap-1.5">
                   {heatmapDays.map((day) => {
                     const level =

@@ -11,10 +11,15 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useStudy } from '../context/StudyContext';
-import { apiPost, buildStudyCacheKey, readStudyCache, writeStudyCache } from '../lib/storage';
+import { t } from '../lib/i18n';
+import {
+  evaluateTheoryAnswerAi,
+  generateMockTestAi,
+  generatePyqsAi,
+} from '../lib/geminiClient';
+import { buildStudyCacheKey, readStudyCache, writeStudyCache } from '../lib/storage';
 import { usePageSeo } from '../lib/seo';
 import type {
-  AiQuotaInfo,
   MockQuestion,
   PyqItem,
   TheoryEvaluationResult,
@@ -52,7 +57,8 @@ export const MockTestsPage: React.FC = () => {
     faqs: MOCK_FAQS,
   });
 
-  const { profile, setQuota, mistakeVault, logMistake, markMistakeMastered, openSettings, activeSubjects } = useStudy();
+  const { profile, prefs, setQuota, mistakeVault, logMistake, markMistakeMastered, openSettings, activeSubjects } = useStudy();
+  const mk = t(prefs.uiLanguage).mocks;
   const suggestedSubjects = activeSubjects;
   const [mode, setMode] = useState<ToolMode>('mock');
   const [subject, setSubject] = useState(suggestedSubjects[0] || 'Physics');
@@ -115,16 +121,10 @@ export const MockTestsPage: React.FC = () => {
     }
 
     setLoadingMock(true);
-    setStatusMessage('Generating your paper...');
+    setStatusMessage(mk.loadingPaper);
     setMockSourceNote(null);
     try {
-      const res = await apiPost<{
-        questions: MockQuestion[];
-        cached: boolean;
-        source: string;
-        quota?: AiQuotaInfo;
-      }>(
-        '/api/ai/mock-test',
+      const res = await generateMockTestAi(
         {
           board: profile.board,
           classYear: profile.classYear,
@@ -136,7 +136,7 @@ export const MockTestsPage: React.FC = () => {
         },
         { onStatusChange: (msg) => setStatusMessage(msg) }
       );
-      if (res.quota) setQuota(res.quota);
+      setQuota(res.quota);
       const list = res.questions || [];
       writeStudyCache('mock', cacheKey, list);
       setQuestions(list);
@@ -145,11 +145,7 @@ export const MockTestsPage: React.FC = () => {
       setTheoryInputs({});
       setTheoryEvals({});
       setRevealedIds({});
-      setMockSourceNote(
-        res.cached
-          ? 'Loaded from shared board cache & saved offline (0 AI quota used)'
-          : 'Generated fresh board-pattern paper & saved offline'
-      );
+      setMockSourceNote('Generated fresh board-pattern paper & saved offline');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load mock test.');
     } finally {
@@ -173,15 +169,10 @@ export const MockTestsPage: React.FC = () => {
     ]);
 
     setLoadingMoreMock(true);
-    setStatusMessage('Generating 5 more questions...');
+    setStatusMessage(mk.loadingMore);
     setError(null);
     try {
-      const res = await apiPost<{
-        questions: MockQuestion[];
-        cached: boolean;
-        quota?: AiQuotaInfo;
-      }>(
-        '/api/ai/mock-test',
+      const res = await generateMockTestAi(
         {
           board: profile.board,
           classYear: profile.classYear,
@@ -194,7 +185,7 @@ export const MockTestsPage: React.FC = () => {
         },
         { onStatusChange: (msg) => setStatusMessage(msg) }
       );
-      if (res.quota) setQuota(res.quota);
+      setQuota(res.quota);
       const extra = (res.questions || []).map((q, i) => ({
         ...q,
         id: `${q.id || 'q'}_b${nextBatch}_${i}`,
@@ -234,16 +225,10 @@ export const MockTestsPage: React.FC = () => {
     }
 
     setLoadingPyqs(true);
-    setStatusMessage('Generating your paper...');
+    setStatusMessage(mk.loadingPaper);
     setPyqSourceNote(null);
     try {
-      const res = await apiPost<{
-        pyqs: PyqItem[];
-        cached: boolean;
-        source: string;
-        quota?: AiQuotaInfo;
-      }>(
-        '/api/ai/pyqs',
+      const res = await generatePyqsAi(
         {
           board: profile.board,
           classYear: profile.classYear,
@@ -255,16 +240,12 @@ export const MockTestsPage: React.FC = () => {
         },
         { onStatusChange: (msg) => setStatusMessage(msg) }
       );
-      if (res.quota) setQuota(res.quota);
+      setQuota(res.quota);
       const list = res.pyqs || [];
       writeStudyCache('pyq', cacheKey, list);
       setPyqs(list);
       setPyqBatch(1);
-      setPyqSourceNote(
-        res.cached
-          ? 'Loaded from shared PYQ cache & saved offline (0 AI quota used)'
-          : 'Curated high-frequency PYQs & saved offline'
-      );
+      setPyqSourceNote('Curated high-frequency PYQs & saved offline');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load PYQs.');
     } finally {
@@ -288,15 +269,10 @@ export const MockTestsPage: React.FC = () => {
     ]);
 
     setLoadingMorePyqs(true);
-    setStatusMessage('Generating 5 more questions...');
+    setStatusMessage(mk.loadingMore);
     setError(null);
     try {
-      const res = await apiPost<{
-        pyqs: PyqItem[];
-        cached: boolean;
-        quota?: AiQuotaInfo;
-      }>(
-        '/api/ai/pyqs',
+      const res = await generatePyqsAi(
         {
           board: profile.board,
           classYear: profile.classYear,
@@ -309,7 +285,7 @@ export const MockTestsPage: React.FC = () => {
         },
         { onStatusChange: (msg) => setStatusMessage(msg) }
       );
-      if (res.quota) setQuota(res.quota);
+      setQuota(res.quota);
       const extra = (res.pyqs || []).map((p, i) => ({
         ...p,
         id: `${p.id || 'pyq'}_b${nextBatch}_${i}`,
@@ -357,14 +333,10 @@ export const MockTestsPage: React.FC = () => {
       return;
     }
     setEvaluatingId(q.id);
-    setStatusMessage('Generating your paper...');
+    setStatusMessage(mk.loadingPaper);
     setError(null);
     try {
-      const res = await apiPost<{
-        evaluation: TheoryEvaluationResult;
-        quota?: AiQuotaInfo;
-      }>(
-        '/api/ai/evaluate-theory',
+      const res = await evaluateTheoryAnswerAi(
         {
           board: profile.board,
           classYear: profile.classYear,
@@ -377,7 +349,7 @@ export const MockTestsPage: React.FC = () => {
         },
         { onStatusChange: (msg) => setStatusMessage(msg) }
       );
-      if (res.quota) setQuota(res.quota);
+      setQuota(res.quota);
       setTheoryEvals((prev) => ({ ...prev, [q.id]: res.evaluation }));
 
       if (!res.evaluation.isMastered) {
@@ -416,10 +388,10 @@ export const MockTestsPage: React.FC = () => {
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
       <div className="no-print mb-6">
         <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[var(--text-primary)]">
-          Board Mock Tests, Theory Evaluator & PYQ Bank
+          {mk.title}
         </h1>
         <p className="mt-1.5 text-sm text-[var(--text-secondary)] max-w-3xl">
-          Practice mixed 1M MCQs and 2M–5M subjective questions with instant board marking-scheme feedback, printable PYQ study sheets, and Mistake Vault revision.
+          {mk.subtitle}
         </p>
       </div>
 
@@ -435,7 +407,7 @@ export const MockTestsPage: React.FC = () => {
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
-            Mixed Mock Test
+            {mk.tabs.mock}
           </button>
           <button
             type="button"
@@ -446,7 +418,7 @@ export const MockTestsPage: React.FC = () => {
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
-            High-Frequency PYQs
+            {mk.tabs.pyqs}
           </button>
           <button
             type="button"
@@ -457,7 +429,7 @@ export const MockTestsPage: React.FC = () => {
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
-            Mistake Vault ({mistakeVault.filter((m) => !m.mastered).length})
+            {mk.tabs.vault} ({mistakeVault.filter((m) => !m.mastered).length})
           </button>
         </div>
 
@@ -473,7 +445,7 @@ export const MockTestsPage: React.FC = () => {
                   onClick={() => openSettings('profile')}
                   className="text-[11px] font-semibold text-[var(--accent)] hover:underline cursor-pointer"
                 >
-                  Change course
+                  {mk.changeCourse}
                 </button>
               </div>
               <div className="flex flex-wrap gap-1.5">
@@ -497,7 +469,7 @@ export const MockTestsPage: React.FC = () => {
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
               <label className="sm:col-span-4 block">
                 <span className="block text-xs font-medium text-[var(--text-muted)] mb-1">
-                  Subject (or pick above)
+                  {mk.subjectLabel}
                 </span>
                 <div className="flex gap-2">
                   <input
@@ -518,7 +490,7 @@ export const MockTestsPage: React.FC = () => {
 
               <label className="sm:col-span-5 block">
                 <span className="block text-xs font-medium text-[var(--text-muted)] mb-1">
-                  Chapter Focus (or Full Syllabus)
+                  {mk.scopeLabel}
                 </span>
                 <input
                   type="text"
@@ -538,7 +510,7 @@ export const MockTestsPage: React.FC = () => {
                     className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-xs font-bold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-60 cursor-pointer min-h-[44px]"
                   >
                     {loadingMock ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-                    <span>Load Mock Paper</span>
+                    <span>{mk.loadMockBtn}</span>
                   </button>
                 ) : (
                   <button
@@ -548,7 +520,7 @@ export const MockTestsPage: React.FC = () => {
                     className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-xs font-bold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-60 cursor-pointer min-h-[44px]"
                   >
                     {loadingPyqs ? <Loader2 className="w-4 h-4 animate-spin" /> : <BookOpenCheck className="w-4 h-4" />}
-                    <span>Fetch PYQ Bank</span>
+                    <span>{mk.loadPyqsBtn}</span>
                   </button>
                 )}
               </div>
@@ -576,9 +548,9 @@ export const MockTestsPage: React.FC = () => {
           {questions.length === 0 ? (
             <div className="rounded-3xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-10 text-center flex flex-col items-center">
               <OwlMascot mood="thinking" size={84} />
-              <h2 className="mt-4 text-lg font-bold text-[var(--text-primary)]">Ready for a board-pattern test?</h2>
+              <h2 className="mt-4 text-lg font-bold text-[var(--text-primary)]">{mk.emptyMockTitle}</h2>
               <p className="mt-1 text-sm text-[var(--text-secondary)] max-w-md">
-                Enter your subject above and click <strong>Load Mock Paper</strong> for mixed 1M MCQs and 2M–5M subjective questions with KaTeX math rendering.
+                {mk.emptyMockDesc}
               </p>
             </div>
           ) : (
@@ -616,7 +588,7 @@ export const MockTestsPage: React.FC = () => {
                       <div className="rounded-xl border border-[var(--status-warn)]/40 bg-[var(--status-warn)]/10 px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-[var(--status-warn)]">
                         <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                         <div>
-                          <strong>You made a mistake here last time.</strong> Take a careful look at the steps before answering.
+                          {mk.priorMistakeWarn}
                         </div>
                       </div>
                     )}
@@ -679,7 +651,7 @@ export const MockTestsPage: React.FC = () => {
                           onChange={(e) =>
                             setTheoryInputs((prev) => ({ ...prev, [q.id]: e.target.value }))
                           }
-                          placeholder="Write your board exam answer here (include key formulas, laws, or steps)..."
+                          placeholder={mk.theoryPlaceholder}
                           className="w-full rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5 text-sm text-[var(--text-primary)] focus:outline-2 focus:outline-[var(--accent)]"
                         />
 
@@ -695,7 +667,7 @@ export const MockTestsPage: React.FC = () => {
                             ) : (
                               <Sparkles className="w-3.5 h-3.5" />
                             )}
-                            <span>Check My Answer</span>
+                            <span>{mk.checkAnswerBtn}</span>
                           </button>
 
                           <button
@@ -706,7 +678,7 @@ export const MockTestsPage: React.FC = () => {
                             className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-4 py-2 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer min-h-[40px]"
                           >
                             <Eye className="w-3.5 h-3.5" />
-                            <span>{isRevealed ? 'Hide Model Answer' : 'Reveal Model Answer'}</span>
+                            <span>{isRevealed ? mk.hideModelBtn : mk.revealModelBtn}</span>
                           </button>
                         </div>
 
@@ -714,7 +686,7 @@ export const MockTestsPage: React.FC = () => {
                           <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-4 space-y-3 text-sm">
                             <div className="flex items-center justify-between">
                               <span className="font-bold text-[var(--text-primary)]">
-                                Marking-Scheme Evaluation
+                                {mk.evalTitle}
                               </span>
                               <span
                                 className={`font-mono-nums font-bold ${
@@ -732,7 +704,7 @@ export const MockTestsPage: React.FC = () => {
                             {evalRes.matchedPoints.length > 0 && (
                               <div>
                                 <div className="text-xs font-semibold text-[var(--status-ok)] mb-1">
-                                  Matched Key Points
+                                  {mk.matchedPointsTitle}
                                 </div>
                                 <ul className="list-disc pl-5 text-xs text-[var(--text-secondary)] space-y-1">
                                   {evalRes.matchedPoints.map((pt, i) => (
@@ -747,7 +719,7 @@ export const MockTestsPage: React.FC = () => {
                             {evalRes.missedPoints.length > 0 && (
                               <div>
                                 <div className="text-xs font-semibold text-[var(--status-bad)] mb-1">
-                                  Missed Steps / Keywords (Saved to Mistake Vault)
+                                  {mk.missedPointsTitle}
                                 </div>
                                 <ul className="list-disc pl-5 text-xs text-[var(--text-secondary)] space-y-1">
                                   {evalRes.missedPoints.map((pt, i) => (
@@ -761,7 +733,7 @@ export const MockTestsPage: React.FC = () => {
 
                             <div className="pt-2 border-t border-[var(--border-hairline)]">
                               <div className="text-xs font-semibold text-[var(--accent)] mb-1">
-                                Board Model Answer
+                                {mk.modelAnswerTitle}
                               </div>
                               <div className="text-xs sm:text-sm text-[var(--text-primary)]">
                                 <MathText text={evalRes.improvedModelAnswer || q.modelAnswer} />
@@ -805,7 +777,7 @@ export const MockTestsPage: React.FC = () => {
                   ) : (
                     <Sparkles className="w-4 h-4 text-[var(--accent)]" />
                   )}
-                  <span>{loadingMoreMock ? 'Generating 5 more questions...' : 'Load 5 More Questions'}</span>
+                  <span>{loadingMoreMock ? mk.loadingMore : mk.loadMoreBtn}</span>
                 </button>
               </div>
             </>
@@ -819,9 +791,9 @@ export const MockTestsPage: React.FC = () => {
           {pyqs.length === 0 ? (
             <div className="rounded-3xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-10 text-center flex flex-col items-center">
               <OwlMascot mood="calm" size={84} />
-              <h2 className="mt-4 text-lg font-bold text-[var(--text-primary)]">High-Frequency PYQ Bank</h2>
+              <h2 className="mt-4 text-lg font-bold text-[var(--text-primary)]">{mk.emptyPyqTitle}</h2>
               <p className="mt-1 text-sm text-[var(--text-secondary)] max-w-md">
-                Fetch the most frequently repeated questions for {profile.board} ({profile.classYear}) and export a clean KaTeX-formatted PDF study sheet.
+                {mk.emptyPyqDesc}
               </p>
             </div>
           ) : (
@@ -834,7 +806,7 @@ export const MockTestsPage: React.FC = () => {
                   className="inline-flex items-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-bold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] cursor-pointer min-h-[40px]"
                 >
                   <FileDown className="w-4 h-4" />
-                  <span>Download PYQs + Answers as PDF</span>
+                  <span>{mk.downloadPdf}</span>
                 </button>
               </div>
 
@@ -902,7 +874,7 @@ export const MockTestsPage: React.FC = () => {
                   ) : (
                     <BookOpenCheck className="w-4 h-4 text-[var(--accent)]" />
                   )}
-                  <span>{loadingMorePyqs ? 'Generating 5 more questions...' : 'Load 5 More Questions'}</span>
+                  <span>{loadingMorePyqs ? mk.loadingMore : mk.loadMoreBtn}</span>
                 </button>
               </div>
             </>
@@ -935,7 +907,7 @@ export const MockTestsPage: React.FC = () => {
                     : 'text-[var(--text-secondary)]'
                 }`}
               >
-                Mastered ({mistakeVault.filter((m) => m.mastered).length})
+                Sorted ({mistakeVault.filter((m) => m.mastered).length})
               </button>
             </div>
           </div>
@@ -944,12 +916,12 @@ export const MockTestsPage: React.FC = () => {
             <div className="rounded-3xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-10 text-center flex flex-col items-center">
               <OwlMascot mood="celebrate" size={84} />
               <h2 className="mt-4 text-lg font-bold text-[var(--text-primary)]">
-                {vaultFilter === 'active' ? 'Mistake Vault is clear!' : 'No mastered items yet'}
+                {vaultFilter === 'active' ? mk.vaultEmptyActiveTitle : mk.vaultEmptyMasteredTitle}
               </h2>
               <p className="mt-1 text-sm text-[var(--text-secondary)] max-w-md">
                 {vaultFilter === 'active'
-                  ? 'Any wrong MCQ or theory answer with missed marking points from Mock Tests or Quiz Maker will automatically appear here for targeted revision.'
-                  : 'Re-practice active mistakes and mark them mastered once you nail the right steps.'}
+                  ? mk.vaultEmptyActiveDesc
+                  : mk.vaultEmptyMasteredTitle}
               </p>
             </div>
           ) : (
@@ -970,7 +942,7 @@ export const MockTestsPage: React.FC = () => {
                   {!item.mastered && (
                     <div className="rounded-xl border border-[var(--status-warn)]/40 bg-[var(--status-warn)]/10 px-3.5 py-2 text-xs text-[var(--status-warn)] flex items-center gap-2">
                       <AlertTriangle className="w-4 h-4 shrink-0" />
-                      <span>You made a mistake here last time — review what you wrote vs. the right step.</span>
+                      <span>{mk.priorMistakeWarn}</span>
                     </div>
                   )}
 
@@ -979,7 +951,7 @@ export const MockTestsPage: React.FC = () => {
                   </div>
 
                   <div className="rounded-2xl border border-[var(--status-bad)]/30 bg-[var(--status-bad)]/5 p-3.5 text-xs">
-                    <div className="font-semibold text-[var(--status-bad)] mb-1">Your Previous Answer</div>
+                    <div className="font-semibold text-[var(--status-bad)] mb-1">{mk.vaultPrevLabel}</div>
                     <div className="text-[var(--text-secondary)]">
                       <MathText text={item.previousAnswer} />
                     </div>
@@ -987,7 +959,7 @@ export const MockTestsPage: React.FC = () => {
 
                   {showRight && (
                     <div className="rounded-2xl border border-[var(--status-ok)]/30 bg-[var(--status-ok)]/5 p-3.5 text-xs space-y-2">
-                      <div className="font-semibold text-[var(--status-ok)]">Right Step & Model Answer</div>
+                      <div className="font-semibold text-[var(--status-ok)]">{mk.vaultRightLabel}</div>
                       <div className="text-[var(--text-primary)]">
                         <MathText text={item.correctStepOrAnswer} />
                       </div>
@@ -1012,7 +984,7 @@ export const MockTestsPage: React.FC = () => {
                       className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
                     >
                       <Eye className="w-3.5 h-3.5" />
-                      <span>{showRight ? 'Hide Right Step' : 'Reveal Right Step'}</span>
+                      <span>{showRight ? mk.hideRightBtn : mk.revealRightBtn}</span>
                     </button>
 
                     <button
@@ -1023,12 +995,12 @@ export const MockTestsPage: React.FC = () => {
                       {item.mastered ? (
                         <>
                           <RotateCcw className="w-3.5 h-3.5" />
-                          <span>Move Back to Revision</span>
+                          <span>{mk.moveBackBtn}</span>
                         </>
                       ) : (
                         <>
                           <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>Mark as Mastered</span>
+                          <span>{mk.markMasteredBtn}</span>
                         </>
                       )}
                     </button>

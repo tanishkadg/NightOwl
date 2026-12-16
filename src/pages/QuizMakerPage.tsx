@@ -15,9 +15,10 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useStudy } from '../context/StudyContext';
-import { apiPost } from '../lib/storage';
+import { t } from '../lib/i18n';
+import { generateNotesToQuizAi } from '../lib/geminiClient';
 import { usePageSeo } from '../lib/seo';
-import type { AiQuotaInfo, FlashcardItem, StudyDeck } from '../types/nightowl';
+import type { FlashcardItem, StudyDeck } from '../types/nightowl';
 import { MathText } from '../components/MathText';
 import { OwlMascot } from '../components/OwlMascot';
 import { AdSlot } from '../components/AdSlot';
@@ -51,7 +52,8 @@ export const QuizMakerPage: React.FC = () => {
     faqs: QUIZ_FAQS,
   });
 
-  const { profile, decks, setDecks, setQuota, logMistake } = useStudy();
+  const { profile, prefs, decks, setDecks, setQuota, logMistake } = useStudy();
+  const qz = t(prefs.uiLanguage).quiz;
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState('');
   const [difficulty, setDifficulty] = useState<'Easy' | 'Medium' | 'Hard'>('Medium');
@@ -151,18 +153,10 @@ export const QuizMakerPage: React.FC = () => {
       return;
     }
     setGenerating(true);
-    setStatusMessage('Generating your paper...');
+    setStatusMessage(qz.loadingMsg);
     setError(null);
     try {
-      const res = await apiPost<{
-        deck: {
-          deckTitle: string;
-          flashcards: Array<{ id: string; front: string; back: string; hint?: string }>;
-          mcqs: StudyDeck['mcqs'];
-        };
-        quota?: AiQuotaInfo;
-      }>(
-        '/api/ai/notes-to-quiz',
+      const res = await generateNotesToQuizAi(
         {
           notes,
           difficulty,
@@ -172,7 +166,7 @@ export const QuizMakerPage: React.FC = () => {
         { onStatusChange: (msg) => setStatusMessage(msg) }
       );
 
-      if (res.quota) setQuota(res.quota);
+      setQuota(res.quota);
 
       const created: StudyDeck = {
         id: `deck-${Date.now()}`,
@@ -271,13 +265,13 @@ export const QuizMakerPage: React.FC = () => {
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
       <div className="no-print mb-6">
         <p className="text-xs font-medium text-[var(--accent)] mb-1">
-          Notes-to-Active-Recall · KaTeX Supported
+          {qz.tag}
         </p>
         <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[var(--text-primary)]">
-          Instant Notes-to-Flashcard & Quiz Maker
+          {qz.title}
         </h1>
         <p className="mt-1.5 text-sm text-[var(--text-secondary)] max-w-3xl">
-          Paste class notes or upload a .txt / .pdf chapter (up to 4,000 words) to generate 3D spaced-repetition flashcards and 4-option MCQs.
+          {qz.subtitle}
         </p>
       </div>
 
@@ -285,7 +279,7 @@ export const QuizMakerPage: React.FC = () => {
         {/* Left: Input Panel */}
         <section className="no-print lg:col-span-5 rounded-3xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 sm:p-6 space-y-4">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-base font-bold text-[var(--text-primary)]">1. Source Notes</h2>
+            <h2 className="text-base font-bold text-[var(--text-primary)]">{qz.leftTitle}</h2>
             <span className="text-xs font-mono-nums text-[var(--text-muted)]">
               {wordCount} / 4,000 words
             </span>
@@ -295,14 +289,14 @@ export const QuizMakerPage: React.FC = () => {
             type="text"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder="Deck title (e.g. Thermodynamics Chapter 12)"
+            placeholder={qz.titlePlaceholder}
             className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] focus:outline-2 focus:outline-[var(--accent)]"
           />
 
           <div className="flex flex-wrap items-center justify-between gap-3">
             <label className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer">
               {parsingFile ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileUp className="w-4 h-4 text-[var(--accent)]" />}
-              <span>{parsingFile ? 'Reading file...' : 'Upload .txt / .pdf'}</span>
+              <span>{parsingFile ? 'Reading file...' : qz.uploadBtn}</span>
               <input
                 type="file"
                 accept=".txt,.pdf"
@@ -333,7 +327,7 @@ export const QuizMakerPage: React.FC = () => {
             rows={9}
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
-            placeholder="Paste textbook paragraphs, lecture notes, derivations, or formulas here..."
+            placeholder={qz.notesPlaceholder}
             className="w-full rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3.5 text-sm text-[var(--text-primary)] focus:outline-2 focus:outline-[var(--accent)]"
           />
 
@@ -357,7 +351,7 @@ export const QuizMakerPage: React.FC = () => {
             className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-3 text-sm font-bold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-60 cursor-pointer min-h-[44px]"
           >
             {generating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-            <span>Generate Flashcards & Quiz</span>
+            <span>{qz.generateBtn}</span>
           </button>
 
           {/* Saved Local Decks */}
@@ -411,9 +405,9 @@ export const QuizMakerPage: React.FC = () => {
           {!activeDeck ? (
             <div className="rounded-3xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-10 text-center flex flex-col items-center">
               <OwlMascot mood="calm" size={88} />
-              <h2 className="mt-4 text-lg font-bold text-[var(--text-primary)]">Turn notes into active recall</h2>
+              <h2 className="mt-4 text-lg font-bold text-[var(--text-primary)]">{qz.emptyTitle}</h2>
               <p className="mt-1.5 text-sm text-[var(--text-secondary)] max-w-md">
-                Paste a chapter or upload a PDF on the left to build your first interactive flashcard deck and self-test quiz.
+                {qz.emptyDesc}
               </p>
             </div>
           ) : (
@@ -437,7 +431,7 @@ export const QuizMakerPage: React.FC = () => {
                           : 'text-[var(--text-secondary)]'
                       }`}
                     >
-                      Flashcards
+                      {qz.flashcardsTab}
                     </button>
                     <button
                       type="button"
@@ -448,7 +442,7 @@ export const QuizMakerPage: React.FC = () => {
                           : 'text-[var(--text-secondary)]'
                       }`}
                     >
-                      Quiz Mode
+                      {qz.quizTab}
                     </button>
                   </div>
 
@@ -458,7 +452,7 @@ export const QuizMakerPage: React.FC = () => {
                     className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
                   >
                     <Share2 className="w-3.5 h-3.5 text-[var(--accent)]" />
-                    <span>{shareCopied ? 'Link Copied!' : 'Share URL'}</span>
+                    <span>{shareCopied ? qz.copiedBtn : qz.shareBtn}</span>
                   </button>
 
                   <button
@@ -506,7 +500,7 @@ export const QuizMakerPage: React.FC = () => {
                                 Hint: <MathText text={currentCard.hint} />
                               </>
                             ) : (
-                              'Tap card to reveal answer'
+                              qz.tapReveal
                             )}
                           </span>
                           <RotateCw className="w-4 h-4" />
@@ -519,7 +513,7 @@ export const QuizMakerPage: React.FC = () => {
                         <div className="text-sm sm:text-base text-[var(--text-primary)] my-4">
                           <MathText text={currentCard.back} />
                         </div>
-                        <div className="text-xs text-[var(--text-muted)]">Tap to flip back</div>
+                        <div className="text-xs text-[var(--text-muted)]">{qz.tapBack}</div>
                       </div>
                     </div>
                   </button>
@@ -530,14 +524,14 @@ export const QuizMakerPage: React.FC = () => {
                       onClick={() => handleSpacedRep(currentCard, false)}
                       className="rounded-xl border border-[var(--status-warn)]/40 bg-[var(--status-warn)]/10 px-4 py-3 text-xs font-bold text-[var(--status-warn)] hover:bg-[var(--status-warn)]/20 cursor-pointer min-h-[44px]"
                     >
-                      Need Practice (Re-queue Soon)
+                      {qz.needPracticeBtn}
                     </button>
                     <button
                       type="button"
                       onClick={() => handleSpacedRep(currentCard, true)}
                       className="rounded-xl bg-[var(--accent)] px-4 py-3 text-xs font-bold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] cursor-pointer min-h-[44px]"
                     >
-                      Got It (Advance Box)
+                      {qz.gotItBtn}
                     </button>
                   </div>
                 </div>

@@ -9,6 +9,8 @@ import { MockTestsPage } from './pages/MockTestsPage';
 import { QuizMakerPage } from './pages/QuizMakerPage';
 import { PomodoroPage } from './pages/PomodoroPage';
 import { AttendancePage } from './pages/AttendancePage';
+import { DoubtSolverPage } from './pages/DoubtSolverPage';
+import { TextbooksPage } from './pages/TextbooksPage';
 
 export default function App() {
   return (
@@ -20,6 +22,8 @@ export default function App() {
             <Routes>
               <Route path="/" element={<HomePage />} />
               <Route path="/exam-planner" element={<ExamPlannerPage />} />
+              <Route path="/textbooks" element={<TextbooksPage />} />
+              <Route path="/doubt-solver" element={<DoubtSolverPage />} />
               <Route path="/mock-tests" element={<MockTestsPage />} />
               <Route path="/quiz-maker" element={<QuizMakerPage />} />
               <Route path="/pomodoro" element={<PomodoroPage />} />

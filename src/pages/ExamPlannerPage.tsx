@@ -1,8 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import html2canvas from 'html2canvas';
 import {
   ArrowDown,
   ArrowUp,
+  BookOpen,
   CalendarClock,
   CheckSquare,
   Download,
@@ -14,10 +16,11 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useStudy } from '../context/StudyContext';
-import { apiPost, buildStudyCacheKey, readStudyCache, writeStudyCache } from '../lib/storage';
+import { t } from '../lib/i18n';
+import { generateSyllabusAi } from '../lib/geminiClient';
+import { buildStudyCacheKey, readStudyCache, writeStudyCache } from '../lib/storage';
 import { usePageSeo } from '../lib/seo';
 import type {
-  AiQuotaInfo,
   ChapterDifficulty,
   ExamPlan,
   StudyTask,
@@ -75,12 +78,14 @@ export const ExamPlannerPage: React.FC = () => {
     faqs: EXAM_FAQS,
   });
 
-  const { profile, examPlans, setExamPlans, setQuota, openSettings, activeSubjects } = useStudy();
+  const { profile, prefs, examPlans, setExamPlans, setQuota, openSettings, activeSubjects } = useStudy();
+  const copy = t(prefs.uiLanguage);
+  const pl = copy.planner;
   const today = toDateStr(new Date());
   const defaultExamDate = addDays(today, 18);
 
   const presets = activeSubjects;
-  const [examName, setExamName] = useState('Board Final Exam');
+  const [examName, setExamName] = useState('Final Survival Run');
   const [subject, setSubject] = useState(presets[0] || 'Physics');
   const [examDate, setExamDate] = useState(defaultExamDate);
   const [chapters, setChapters] = useState<SyllabusChapter[]>([]);
@@ -94,6 +99,7 @@ export const ExamPlannerPage: React.FC = () => {
   const [exportingPng, setExportingPng] = useState(false);
 
   const exportRef = useRef<HTMLDivElement>(null);
+  const lastAutoLoadedKeyRef = useRef<string>('');
 
   useEffect(() => {
     setSubject((prev) => (presets.includes(prev) ? prev : presets[0] || prev));
@@ -104,82 +110,94 @@ export const ExamPlannerPage: React.FC = () => {
     [examPlans, activePlanId]
   );
 
-  const fetchSyllabus = async (targetSubject?: string) => {
-    const subj = (targetSubject ?? subject).trim();
-    if (!subj) return;
+  const fetchSyllabus = useCallback(
+    async (targetSubject?: string, forceRefresh = false) => {
+      const subj = (targetSubject ?? subject).trim();
+      if (!subj) return;
 
-    const cacheKey = buildStudyCacheKey([
+      const cacheKey = buildStudyCacheKey([
+        profile.board,
+        profile.classYear,
+        profile.stream,
+        profile.medium,
+        subj,
+      ]);
+      lastAutoLoadedKeyRef.current = cacheKey;
+      const localChapters = !forceRefresh
+        ? readStudyCache<Array<{ title: string; weightageHint: string; estimatedHours: number }>>(
+            'syllabus',
+            cacheKey
+          )
+        : null;
+
+      setError(null);
+      if (localChapters && localChapters.length > 0) {
+        setCacheBadge('Auto-loaded instantly from device offline cache (0 quota used)');
+        setChapters(
+          localChapters.map((ch, idx) => ({
+            id: `ch-${Date.now()}-${idx}`,
+            title: ch.title,
+            weightageHint: ch.weightageHint,
+            estimatedHours: Number(ch.estimatedHours) || 3,
+            selected: true,
+            difficulty: idx % 3 === 0 ? 'Weak' : idx % 2 === 0 ? 'Medium' : 'Strong',
+          }))
+        );
+        return;
+      }
+
+      setLoadingSyllabus(true);
+      setStatusMessage(pl.loadingMsg);
+      setCacheBadge(null);
+      try {
+        const res = await generateSyllabusAi(
+          {
+            board: profile.board,
+            classYear: profile.classYear,
+            stream: profile.stream,
+            medium: profile.medium,
+            subject: subj,
+          },
+          { onStatusChange: (msg) => setStatusMessage(msg) }
+        );
+
+        setQuota(res.quota);
+        writeStudyCache('syllabus', cacheKey, res.chapters);
+        setCacheBadge('Official chapters auto-loaded & saved offline');
+        setChapters(
+          res.chapters.map((ch, idx) => ({
+            id: `ch-${Date.now()}-${idx}`,
+            title: ch.title,
+            weightageHint: ch.weightageHint,
+            estimatedHours: Number(ch.estimatedHours) || 3,
+            selected: true,
+            difficulty: idx % 3 === 0 ? 'Weak' : idx % 2 === 0 ? 'Medium' : 'Strong',
+          }))
+        );
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Unable to load syllabus right now.');
+      } finally {
+        setLoadingSyllabus(false);
+        setStatusMessage(null);
+      }
+    },
+    [pl.loadingMsg, profile.board, profile.classYear, profile.medium, profile.stream, setQuota, subject]
+  );
+
+  // Auto-load official chapters automatically on mount & whenever Board/Class/Stream/Preset Subject changes
+  useEffect(() => {
+    const cleanSubj = subject.trim();
+    if (!cleanSubj || !presets.includes(cleanSubj)) return;
+    const key = buildStudyCacheKey([
       profile.board,
       profile.classYear,
       profile.stream,
       profile.medium,
-      subj,
+      cleanSubj,
     ]);
-    const localChapters = readStudyCache<
-      Array<{ title: string; weightageHint: string; estimatedHours: number }>
-    >('syllabus', cacheKey);
-
-    setError(null);
-    if (localChapters && localChapters.length > 0) {
-      setCacheBadge('Loaded instantly from device offline cache (0 quota used)');
-      setChapters(
-        localChapters.map((ch, idx) => ({
-          id: `ch-${Date.now()}-${idx}`,
-          title: ch.title,
-          weightageHint: ch.weightageHint,
-          estimatedHours: Number(ch.estimatedHours) || 3,
-          selected: true,
-          difficulty: idx % 3 === 0 ? 'Weak' : idx % 2 === 0 ? 'Medium' : 'Strong',
-        }))
-      );
-      return;
-    }
-
-    setLoadingSyllabus(true);
-    setStatusMessage('Generating your paper...');
-    setCacheBadge(null);
-    try {
-      const res = await apiPost<{
-        chapters: Array<{ title: string; weightageHint: string; estimatedHours: number }>;
-        cached: boolean;
-        source: string;
-        quota?: AiQuotaInfo;
-      }>(
-        '/api/ai/syllabus',
-        {
-          board: profile.board,
-          classYear: profile.classYear,
-          stream: profile.stream,
-          medium: profile.medium,
-          subject: subj,
-        },
-        { onStatusChange: (msg) => setStatusMessage(msg) }
-      );
-
-      if (res.quota) setQuota(res.quota);
-      writeStudyCache('syllabus', cacheKey, res.chapters);
-      setCacheBadge(
-        res.cached
-          ? 'Loaded instantly from shared cache & saved offline (0 quota used)'
-          : 'Freshly structured & saved offline for instant reload'
-      );
-      setChapters(
-        res.chapters.map((ch, idx) => ({
-          id: `ch-${Date.now()}-${idx}`,
-          title: ch.title,
-          weightageHint: ch.weightageHint,
-          estimatedHours: Number(ch.estimatedHours) || 3,
-          selected: true,
-          difficulty: idx % 3 === 0 ? 'Weak' : idx % 2 === 0 ? 'Medium' : 'Strong',
-        }))
-      );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to load syllabus right now.');
-    } finally {
-      setLoadingSyllabus(false);
-      setStatusMessage(null);
-    }
-  };
+    if (lastAutoLoadedKeyRef.current === key) return;
+    void fetchSyllabus(cleanSubj);
+  }, [subject, presets, profile, fetchSyllabus]);
 
   const addCustomChapter = () => {
     const title = customChapter.trim();
@@ -201,7 +219,7 @@ export const ExamPlannerPage: React.FC = () => {
   const generateSchedule = () => {
     const selected = chapters.filter((c) => c.selected);
     if (selected.length === 0) {
-      setError('Please fetch or add at least one checked chapter before generating a schedule.');
+      setError(pl.missedErr);
       return;
     }
     const totalDays = Math.max(2, diffDays(today, examDate));
@@ -399,10 +417,10 @@ export const ExamPlannerPage: React.FC = () => {
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
       <div className="no-print mb-6">
         <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[var(--text-primary)]">
-          Smart Exam Timetable & Auto-Syllabus Tracker
+          {pl.title}
         </h1>
         <p className="mt-1.5 text-sm text-[var(--text-secondary)] max-w-3xl">
-          Tap a subject for your course, prioritize Weak topics with 2x time allocation, reserve final days for revision, and export your study plan cleanly.
+          {pl.subtitle}
         </p>
       </div>
 
@@ -410,7 +428,7 @@ export const ExamPlannerPage: React.FC = () => {
       {examPlans.length > 0 && (
         <div className="no-print grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
           <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4">
-            <div className="text-xs text-[var(--text-muted)]">Overall Study Progress</div>
+            <div className="text-xs text-[var(--text-muted)]">Overall Grind Progress</div>
             <div className="mt-1 flex items-baseline justify-between">
               <span className="text-2xl font-bold font-mono-nums text-[var(--text-primary)]">
                 {overallStats.pct}%
@@ -448,7 +466,7 @@ export const ExamPlannerPage: React.FC = () => {
                     {plan.subject}
                   </span>
                   <span className="text-xs font-mono-nums text-[var(--accent)] shrink-0">
-                    {left}d left
+                    {left} {pl.daysLeft}
                   </span>
                 </div>
                 <div className="mt-1 text-[11px] text-[var(--text-muted)] truncate">
@@ -468,9 +486,9 @@ export const ExamPlannerPage: React.FC = () => {
         <section className="no-print lg:col-span-5 rounded-3xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 sm:p-6 space-y-5">
           <div className="flex items-start justify-between gap-2">
             <div>
-              <h2 className="text-base font-bold text-[var(--text-primary)]">1. Configure Exam & Import Syllabus</h2>
+              <h2 className="text-base font-bold text-[var(--text-primary)]">{pl.cardTitle}</h2>
               <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                Suggested for {profile.classYear} {profile.stream} ({profile.board})
+                {pl.suggestedPrefix} {profile.classYear} {profile.stream} ({profile.board})
               </p>
             </div>
             <button
@@ -478,7 +496,7 @@ export const ExamPlannerPage: React.FC = () => {
               onClick={() => openSettings('profile')}
               className="text-[11px] font-semibold text-[var(--accent)] hover:underline cursor-pointer shrink-0"
             >
-              Change course
+              {pl.changeCourse}
             </button>
           </div>
 
@@ -515,7 +533,7 @@ export const ExamPlannerPage: React.FC = () => {
               className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-xs font-medium text-[var(--text-secondary)] focus:outline-2 focus:outline-[var(--accent)]"
             >
               <option value="" disabled>
-                Or pick a {profile.classYear} {profile.stream} subject from dropdown...
+                {pl.dropdownPlaceholder}
               </option>
               {presets.map((p) => (
                 <option key={p} value={p}>
@@ -527,7 +545,7 @@ export const ExamPlannerPage: React.FC = () => {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="block">
-              <span className="block text-xs font-medium text-[var(--text-muted)] mb-1">Exam Name</span>
+              <span className="block text-xs font-medium text-[var(--text-muted)] mb-1">{pl.examNameLabel}</span>
               <input
                 type="text"
                 value={examName}
@@ -538,7 +556,7 @@ export const ExamPlannerPage: React.FC = () => {
             </label>
 
             <label className="block">
-              <span className="block text-xs font-medium text-[var(--text-muted)] mb-1">Exam Date</span>
+              <span className="block text-xs font-medium text-[var(--text-muted)] mb-1">{pl.examDateLabel}</span>
               <input
                 type="date"
                 min={addDays(today, 1)}
@@ -554,7 +572,7 @@ export const ExamPlannerPage: React.FC = () => {
               type="text"
               value={subject}
               onChange={(e) => setSubject(e.target.value)}
-              placeholder="Enter subject (e.g. Physics)"
+              placeholder={pl.subjectPlaceholder}
               className="flex-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] focus:outline-2 focus:outline-[var(--accent)]"
             />
             <button
@@ -564,9 +582,20 @@ export const ExamPlannerPage: React.FC = () => {
               className="inline-flex items-center gap-2 rounded-xl bg-[var(--accent)] px-4 py-2.5 text-xs font-bold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap shrink-0 min-h-[44px]"
             >
               {loadingSyllabus ? <Loader2 className="w-4 h-4 animate-spin" /> : <CalendarClock className="w-4 h-4" />}
-              <span>Auto-Fetch Chapters</span>
+              <span>{pl.fetchBtn}</span>
             </button>
           </div>
+
+          <Link
+            to="/textbooks"
+            className="flex items-center justify-between gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-xs font-semibold text-[var(--text-secondary)] hover:border-[var(--accent)] hover:text-[var(--text-primary)] transition-colors"
+          >
+            <span className="inline-flex items-center gap-2 truncate">
+              <BookOpen className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+              <span className="truncate">Need NCERT / eBalbharati PDF or Textbook Index Fix?</span>
+            </span>
+            <span className="text-[var(--accent)] shrink-0">Verify →</span>
+          </Link>
 
           {statusMessage && (
             <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-xs text-[var(--text-secondary)] flex items-center gap-2">
@@ -587,7 +616,7 @@ export const ExamPlannerPage: React.FC = () => {
           {chapters.length > 0 && (
             <div className="space-y-2.5">
               <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
-                <span>Tag difficulty: Weak (2x) · Medium (1.5x) · Strong (1x)</span>
+                <span>{pl.difficultyHint}</span>
                 <span className="font-mono-nums">{chapters.filter((c) => c.selected).length} selected</span>
               </div>
               <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
@@ -657,7 +686,7 @@ export const ExamPlannerPage: React.FC = () => {
               value={customChapter}
               onChange={(e) => setCustomChapter(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && addCustomChapter()}
-              placeholder="Add custom chapter or topic..."
+              placeholder={pl.customChapterPlaceholder}
               className="flex-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-xs text-[var(--text-primary)] focus:outline-2 focus:outline-[var(--accent)]"
             />
             <button
@@ -666,7 +695,7 @@ export const ExamPlannerPage: React.FC = () => {
               className="inline-flex items-center gap-1 rounded-xl border border-[var(--border-hairline)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
-              Add
+              {pl.addBtn}
             </button>
           </div>
 
@@ -675,7 +704,7 @@ export const ExamPlannerPage: React.FC = () => {
             onClick={generateSchedule}
             className="w-full rounded-xl bg-[var(--accent)] px-4 py-3 text-sm font-bold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] transition-colors cursor-pointer min-h-[44px]"
           >
-            Generate Weighted Study Timetable
+            {pl.generateBtn}
           </button>
         </section>
 
@@ -684,9 +713,9 @@ export const ExamPlannerPage: React.FC = () => {
           {!activePlan ? (
             <div className="rounded-3xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-8 text-center flex flex-col items-center">
               <OwlMascot mood="calm" size={88} />
-              <h2 className="mt-4 text-lg font-bold text-[var(--text-primary)]">No study timetable yet</h2>
+              <h2 className="mt-4 text-lg font-bold text-[var(--text-primary)]">{pl.emptyTitle}</h2>
               <p className="mt-1.5 text-sm text-[var(--text-secondary)] max-w-md">
-                Click <strong>Auto-Fetch Chapters</strong> on the left to load your board syllabus, tag Weak chapters, and build a weighted countdown schedule.
+                {pl.emptyDesc}
               </p>
             </div>
           ) : (
@@ -697,7 +726,7 @@ export const ExamPlannerPage: React.FC = () => {
                     {activePlan.subject} — {activePlan.examName}
                   </h2>
                   <p className="text-xs text-[var(--text-muted)] font-mono-nums">
-                    Exam Date: {activePlan.examDate} · {Math.max(0, diffDays(today, activePlan.examDate))} days remaining
+                    D-Day: {activePlan.examDate} · {Math.max(0, diffDays(today, activePlan.examDate))} {pl.daysLeft}
                   </p>
                 </div>
 
@@ -708,7 +737,7 @@ export const ExamPlannerPage: React.FC = () => {
                     className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
                   >
                     <RefreshCw className="w-3.5 h-3.5 text-[var(--accent)]" />
-                    Reschedule Missed
+                    {pl.rescheduleBtn}
                   </button>
                   <button
                     type="button"
@@ -717,7 +746,7 @@ export const ExamPlannerPage: React.FC = () => {
                     className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-2 text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5" />
-                    {exportingPng ? 'Saving...' : 'PNG'}
+                    {exportingPng ? 'Saving...' : pl.pngBtn}
                   </button>
                   <button
                     type="button"
@@ -725,7 +754,7 @@ export const ExamPlannerPage: React.FC = () => {
                     className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 py-2 text-xs font-bold text-[var(--accent-fg)] hover:bg-[var(--accent-hover)] cursor-pointer"
                   >
                     <Printer className="w-3.5 h-3.5" />
-                    Print PDF
+                    {pl.pdfBtn}
                   </button>
                   <button
                     type="button"
@@ -757,8 +786,8 @@ export const ExamPlannerPage: React.FC = () => {
                       <div className="flex items-center justify-between mb-3">
                         <div className="text-xs font-bold font-mono-nums text-[var(--text-primary)]">
                           {dateStr}
-                          {isToday && <span className="ml-2 text-[var(--accent)]">· Today</span>}
-                          {isPast && <span className="ml-2 text-[var(--status-warn)]">· Past Due</span>}
+                          {isToday && <span className="ml-2 text-[var(--accent)]">· {pl.todayTag}</span>}
+                          {isPast && <span className="ml-2 text-[var(--status-warn)]">· {pl.pastDueTag}</span>}
                         </div>
                         <div className="text-[11px] font-mono-nums text-[var(--text-muted)]">
                           {dayTasks.reduce((sum, t) => sum + t.durationMins, 0)} mins total
