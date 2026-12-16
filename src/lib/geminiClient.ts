@@ -16,14 +16,13 @@ export interface GeminiCallOptions {
 }
 
 export const FALLBACK_MODELS = [
+  'gemini-3.5-flash-lite',
   'gemini-3.8-flash',
   'gemini-3.6-flash',
-  'gemini-3.5-flash-lite',
   'gemini-3-flash-preview',
-  'gemini-4-hydrogen',
 ] as const;
 
-const GEMINI_TIMEOUT_MS = 25000;
+const PER_MODEL_TIMEOUT_MS = 12000;
 const DAILY_AI_LIMIT = 25;
 const LOCAL_QUOTA_KEY = 'nightowl_daily_quota_v1';
 
@@ -129,18 +128,11 @@ export async function callGeminiWithFallback(
   }
 
   let lastError: Error | null = null;
-  const startedAt = Date.now();
 
   for (let i = 0; i < FALLBACK_MODELS.length; i++) {
     const model = FALLBACK_MODELS[i];
-    const elapsed = Date.now() - startedAt;
-    const remainingMs = GEMINI_TIMEOUT_MS - elapsed;
-    if (remainingMs <= 500) {
-      throw new Error('Request timed out after 25 seconds waiting for Gemini API. Please try again.');
-    }
-
     const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), remainingMs);
+    const timeoutId = window.setTimeout(() => controller.abort(), PER_MODEL_TIMEOUT_MS);
 
     try {
       if (i > 0) {
@@ -208,7 +200,15 @@ export async function callGeminiWithFallback(
       return rawText;
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
-        throw new Error('Request timed out after 25 seconds waiting for Gemini API. Please try again.');
+        lastError = new Error(
+          `Model ${model} timed out after 12 seconds. Trying backup model...`
+        );
+        if (i < FALLBACK_MODELS.length - 1) {
+          continue;
+        }
+        throw new Error(
+          'All Gemini models timed out after 12s each on this connection. Please try again.'
+        );
       }
       if (err instanceof TypeError) {
         // Network-level glitch: try next model or surface if last
@@ -450,8 +450,9 @@ INSTRUCTIONS:
 1. Address the student naturally by "${callName}" in your explanation so it feels like a close friend talking directly to them.
 2. ${langRule}
 3. Remember the entire prior conversation history provided in the chat and answer follow-up questions accurately in context.
-4. Math, Physics, Chemistry, Economics & Accountancy accuracy: Format ALL math formulas, equations, fractions, matrices, and ledger totals cleanly using $...$ (inline) or $$...$$ (display) KaTeX LaTeX, keep Indian Rupee ₹ outside math mode (e.g. ₹12,500), and double-check every arithmetic/algebraic calculation step before writing your answer. Set calculationChecked to true once verified.
-5. Return strictly valid JSON with keys: "reply" (string), "calculationChecked" (boolean), and "followUpSuggestions" (array of 2-3 short next question strings).`;
+4. Keep replies super crisp, punchy, and concise (around 80–160 words or 3–6 tight bullet steps unless a numerical/journal entry explicitly needs more lines) so replies arrive fast in 2–5 seconds on 4G mobile.
+5. Math, Physics, Chemistry, Economics & Accountancy accuracy: Format ALL math formulas, equations, fractions, matrices, and ledger totals cleanly using $...$ (inline) or $$...$$ (display) KaTeX LaTeX, keep Indian Rupee ₹ outside math mode (e.g. ₹12,500), and double-check every arithmetic/algebraic calculation step before writing your answer. Set calculationChecked to true once verified.
+6. Return strictly valid JSON with keys: "reply" (string), "calculationChecked" (boolean), and "followUpSuggestions" (array of 2-3 short next question strings).`;
 
   const contents = buildConversationContents(params.history, cleanMessage);
 

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Check, CheckCircle2, Loader2, Maximize2, MessageCircle, Pencil, Send, Sparkles, Trash2, X } from 'lucide-react';
+import { Check, CheckCircle2, Loader2, Maximize2, MessageCircle, Pencil, Plus, Send, Sparkles, Trash2, X } from 'lucide-react';
 import { useStudy } from '../context/StudyContext';
 import { t } from '../lib/i18n';
 import { MathText } from './MathText';
@@ -15,6 +15,7 @@ export const FloatingOwlChat: React.FC = () => {
     chatLoading,
     chatError,
     sendChatMessage,
+    createNewChatSession,
     deleteChatMessage,
     clearChatHistory,
   } = useStudy();
@@ -119,15 +120,26 @@ export const FloatingOwlChat: React.FC = () => {
 
             <div className="flex items-center gap-1 shrink-0">
               {chatMessages.length > 0 && (
-                <button
-                  type="button"
-                  onClick={clearChatHistory}
-                  aria-label={ch.clearBtn}
-                  title={ch.clearBtn}
-                  className="p-1.5 rounded-xl text-[var(--text-muted)] hover:text-[var(--status-bad)] hover:bg-[var(--bg-subtle)] cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={createNewChatSession}
+                    aria-label={ch.newChatBtn}
+                    title={ch.newChatBtn}
+                    className="p-1.5 rounded-xl text-[var(--text-muted)] hover:text-[var(--accent)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={clearChatHistory}
+                    aria-label={ch.deleteRoomLabel}
+                    title={ch.deleteRoomLabel}
+                    className="p-1.5 rounded-xl text-[var(--text-muted)] hover:text-[var(--status-bad)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </>
               )}
               <Link
                 to="/chat"

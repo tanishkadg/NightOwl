@@ -263,3 +263,12 @@ export interface OwlChatMessage {
   createdAt: string;
 }
 
+export interface OwlChatSession {
+  id: string;
+  title: string;
+  customTitle?: boolean;
+  messages: OwlChatMessage[];
+  createdAt: string;
+  updatedAt: string;
+}
+

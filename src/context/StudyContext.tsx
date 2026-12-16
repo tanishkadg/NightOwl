@@ -9,6 +9,7 @@ import type {
   FeedbackEntry,
   MistakeItem,
   OwlChatMessage,
+  OwlChatSession,
   PomodoroStats,
   StudentProfile,
   StudyDeck,
@@ -108,13 +109,91 @@ interface StudyContextValue {
   toggleCourseSubject: (subjectName: string) => void;
   addCustomCourseSubject: (subjectName: string) => void;
   resetCourseSubjects: () => void;
+  chatSessions: OwlChatSession[];
+  activeChatSessionId: string | null;
+  activeChatSession: OwlChatSession | null;
   chatMessages: OwlChatMessage[];
   chatLoading: boolean;
   chatError: string | null;
   sendChatMessage: (text: string) => Promise<void>;
+  createNewChatSession: () => void;
+  selectChatSession: (id: string) => void;
+  renameChatSession: (id: string, title: string) => void;
+  deleteChatSession: (id: string) => void;
   deleteChatMessage: (id: string) => void;
   clearChatHistory: () => void;
   syllabusSyncTick: number;
+}
+
+const CHAT_SESSIONS_STORAGE_KEY = 'nightowl_owl_chat_sessions_v1';
+const ACTIVE_CHAT_ID_STORAGE_KEY = 'nightowl_active_chat_id_v1';
+const LEGACY_CHAT_STORAGE_KEY = 'nightowl_owl_chat_v1';
+
+function toTitleCase(input: string): string {
+  return input
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => {
+      if (word.length <= 3 && word === word.toUpperCase()) return word;
+      return word.charAt(0).toUpperCase() + word.slice(1);
+    })
+    .join(' ');
+}
+
+function deriveChatRoomTitle(rawMessage: string): string {
+  const clean = rawMessage.replace(/\s+/g, ' ').trim();
+  if (!clean) return 'Study Doubt';
+
+  if (/how to pass tomorrow'?s exam/i.test(clean)) {
+    const subjMatch = clean.match(/\(([^)]+)\)/);
+    return subjMatch ? `${subjMatch[1]} Survival Plan` : 'Exam Survival Plan';
+  }
+  if (/give me 5-min revision summary/i.test(clean)) {
+    const subjMatch = clean.match(/\(([^)]+)\)/);
+    return subjMatch ? `${subjMatch[1]} 5-Min Revision` : '5-Min Revision Summary';
+  }
+  if (/explain this chapter like i'?m 5/i.test(clean)) {
+    const subjMatch = clean.match(/\(([^)]+)\)/);
+    return subjMatch ? `${subjMatch[1]} Simple Concept` : 'Chapter ELI5 Summary';
+  }
+
+  let stripped = clean
+    .replace(/^(hey\s+nightowl|nightowl|oye|sun|bro|dost|please|pls|can you|could you|help me with|tell me about|what is|what are|explain|solve|how to)\s+/i, '')
+    .replace(/[?!.]+$/g, '')
+    .trim();
+
+  if (stripped.length < 3) stripped = clean.replace(/[?!.]+$/g, '').trim();
+  const titled = toTitleCase(stripped);
+  if (titled.length <= 36) return titled;
+  const cut = titled.slice(0, 36);
+  const lastSpace = cut.lastIndexOf(' ');
+  return `${(lastSpace > 16 ? cut.slice(0, lastSpace) : cut).trim()}...`;
+}
+
+function loadInitialChatState(): { sessions: OwlChatSession[]; activeId: string | null } {
+  const savedSessions = readStorage<OwlChatSession[]>(CHAT_SESSIONS_STORAGE_KEY, []);
+  if (Array.isArray(savedSessions) && savedSessions.length > 0) {
+    const valid = savedSessions.filter((s) => s && typeof s.id === 'string' && Array.isArray(s.messages));
+    const storedActiveId = readStorage<string | null>(ACTIVE_CHAT_ID_STORAGE_KEY, null);
+    const matchedActive = valid.find((s) => s.id === storedActiveId)?.id ?? valid[0]?.id ?? null;
+    return { sessions: valid, activeId: matchedActive };
+  }
+
+  const legacyMessages = readStorage<OwlChatMessage[]>(LEGACY_CHAT_STORAGE_KEY, []);
+  if (Array.isArray(legacyMessages) && legacyMessages.length > 0) {
+    const firstUser = legacyMessages.find((m) => m.role === 'user');
+    const now = new Date().toISOString();
+    const migrated: OwlChatSession = {
+      id: `room-migrated-${Date.now()}`,
+      title: deriveChatRoomTitle(firstUser?.content || 'Previous Study Chat'),
+      messages: legacyMessages.slice(-60),
+      createdAt: legacyMessages[0]?.createdAt || now,
+      updatedAt: legacyMessages[legacyMessages.length - 1]?.createdAt || now,
+    };
+    return { sessions: [migrated], activeId: migrated.id };
+  }
+
+  return { sessions: [], activeId: null };
 }
 
 const StudyContext = createContext<StudyContextValue | null>(null);
@@ -147,9 +226,9 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [feedbackEntries, setFeedbackEntries] = useState<FeedbackEntry[]>(() =>
     readStorage('nightowl_feedback', [])
   );
-  const [chatMessages, setChatMessages] = useState<OwlChatMessage[]>(() =>
-    readStorage<OwlChatMessage[]>('nightowl_owl_chat_v1', [])
-  );
+  const [initialChat] = useState(() => loadInitialChatState());
+  const [chatSessions, setChatSessions] = useState<OwlChatSession[]>(initialChat.sessions);
+  const [activeChatSessionId, setActiveChatSessionId] = useState<string | null>(initialChat.activeId);
   const [chatLoading, setChatLoading] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
   const [syllabusSyncTick, setSyllabusSyncTick] = useState(0);
@@ -383,23 +462,78 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   useEffect(() => writeStorage('nightowl_pomodoro', pomodoroStats), [pomodoroStats]);
   useEffect(() => writeStorage('nightowl_attendance', attendanceSubjects), [attendanceSubjects]);
   useEffect(() => writeStorage('nightowl_feedback', feedbackEntries), [feedbackEntries]);
-  useEffect(() => writeStorage('nightowl_owl_chat_v1', chatMessages.slice(-40)), [chatMessages]);
+  useEffect(() => {
+    const trimmed = chatSessions.slice(0, 50).map((s) => ({
+      ...s,
+      messages: s.messages.slice(-60),
+    }));
+    writeStorage(CHAT_SESSIONS_STORAGE_KEY, trimmed);
+  }, [chatSessions]);
+
+  useEffect(() => {
+    writeStorage(ACTIVE_CHAT_ID_STORAGE_KEY, activeChatSessionId);
+  }, [activeChatSessionId]);
+
+  const activeChatSession = useMemo(
+    () => chatSessions.find((s) => s.id === activeChatSessionId) ?? null,
+    [chatSessions, activeChatSessionId]
+  );
+
+  const chatMessages = useMemo(
+    () => activeChatSession?.messages ?? [],
+    [activeChatSession]
+  );
 
   const sendChatMessage = useCallback(
     async (text: string) => {
       const clean = text.trim();
       if (!clean || chatLoading) return;
 
+      const nowIso = new Date().toISOString();
       const userMsg: OwlChatMessage = {
         id: `chat-u-${Date.now()}`,
         role: 'user',
         content: clean,
-        createdAt: new Date().toISOString(),
+        createdAt: nowIso,
       };
 
-      const priorHistory = chatMessages.slice(-12);
-      const nextHistory = [...chatMessages, userMsg];
-      setChatMessages(nextHistory);
+      const existingRoom = chatSessions.find((s) => s.id === activeChatSessionId);
+      const targetSessionId =
+        existingRoom?.id ?? `room-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const priorHistory = (existingRoom?.messages ?? []).slice(-12);
+
+      if (existingRoom) {
+        setChatSessions((prev) => {
+          const updated = prev.map((s) => {
+            if (s.id !== targetSessionId) return s;
+            const nextMsgs = [...s.messages, userMsg];
+            const nextTitle =
+              !s.customTitle && s.messages.length === 0 ? deriveChatRoomTitle(clean) : s.title;
+            return {
+              ...s,
+              title: nextTitle,
+              messages: nextMsgs,
+              updatedAt: nowIso,
+            };
+          });
+          // Move active room to top
+          const activeItem = updated.find((s) => s.id === targetSessionId);
+          return activeItem
+            ? [activeItem, ...updated.filter((s) => s.id !== targetSessionId)]
+            : updated;
+        });
+      } else {
+        const newRoom: OwlChatSession = {
+          id: targetSessionId,
+          title: deriveChatRoomTitle(clean),
+          messages: [userMsg],
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        setChatSessions((prev) => [newRoom, ...prev].slice(0, 50));
+        setActiveChatSessionId(targetSessionId);
+      }
+
       setChatLoading(true);
       setChatError(null);
 
@@ -419,32 +553,98 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           setQuota(res.quota);
         }
 
+        const replyIso = new Date().toISOString();
         const owlMsg: OwlChatMessage = {
           id: `chat-o-${Date.now()}`,
           role: 'owl',
           content: res.reply,
           verifiedCalculation: res.calculationChecked,
           followUpSuggestions: res.followUpSuggestions,
-          createdAt: new Date().toISOString(),
+          createdAt: replyIso,
         };
-        setChatMessages((prev) => [...prev, owlMsg]);
+        setChatSessions((prev) =>
+          prev.map((s) =>
+            s.id === targetSessionId
+              ? { ...s, messages: [...s.messages, owlMsg], updatedAt: replyIso }
+              : s
+          )
+        );
       } catch (err) {
         setChatError(err instanceof Error ? err.message : 'NightOwl could not reply right now.');
       } finally {
         setChatLoading(false);
       }
     },
-    [activeSubjects, chatLoading, chatMessages, prefs.uiLanguage, profile.board, profile.classYear, profile.medium, profile.stream, profile.studentName]
+    [
+      activeChatSessionId,
+      activeSubjects,
+      chatLoading,
+      chatSessions,
+      prefs.uiLanguage,
+      profile.board,
+      profile.classYear,
+      profile.medium,
+      profile.stream,
+      profile.studentName,
+    ]
   );
 
-  const deleteChatMessage = useCallback((id: string) => {
-    setChatMessages((prev) => prev.filter((m) => m.id !== id));
-  }, []);
-
-  const clearChatHistory = useCallback(() => {
-    setChatMessages([]);
+  const createNewChatSession = useCallback(() => {
+    setActiveChatSessionId(null);
     setChatError(null);
   }, []);
+
+  const selectChatSession = useCallback((id: string) => {
+    setActiveChatSessionId(id);
+    setChatError(null);
+  }, []);
+
+  const renameChatSession = useCallback((id: string, title: string) => {
+    const clean = title.trim();
+    if (!clean) return;
+    setChatSessions((prev) =>
+      prev.map((s) => (s.id === id ? { ...s, title: clean, customTitle: true } : s))
+    );
+  }, []);
+
+  const deleteChatSession = useCallback(
+    (id: string) => {
+      const remaining = chatSessions.filter((s) => s.id !== id);
+      setChatSessions(remaining);
+      if (activeChatSessionId === id) {
+        setActiveChatSessionId(remaining[0]?.id ?? null);
+        setChatError(null);
+      }
+    },
+    [activeChatSessionId, chatSessions]
+  );
+
+  const deleteChatMessage = useCallback(
+    (id: string) => {
+      if (!activeChatSessionId) return;
+      const target = chatSessions.find((s) => s.id === activeChatSessionId);
+      if (!target) return;
+      const filtered = target.messages.filter((m) => m.id !== id);
+      if (filtered.length > 0) {
+        setChatSessions((prev) =>
+          prev.map((s) => (s.id === activeChatSessionId ? { ...s, messages: filtered } : s))
+        );
+      } else {
+        const remaining = chatSessions.filter((s) => s.id !== activeChatSessionId);
+        setChatSessions(remaining);
+        setActiveChatSessionId(remaining[0]?.id ?? null);
+      }
+    },
+    [activeChatSessionId, chatSessions]
+  );
+
+  const clearChatHistory = useCallback(() => {
+    if (!activeChatSessionId) {
+      setChatError(null);
+      return;
+    }
+    deleteChatSession(activeChatSessionId);
+  }, [activeChatSessionId, deleteChatSession]);
 
   // Run daily funny study reminder check (max 1-2 per day when enabled & granted)
   useEffect(() => {
@@ -710,10 +910,17 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         toggleCourseSubject,
         addCustomCourseSubject,
         resetCourseSubjects,
+        chatSessions,
+        activeChatSessionId,
+        activeChatSession,
         chatMessages,
         chatLoading,
         chatError,
         sendChatMessage,
+        createNewChatSession,
+        selectChatSession,
+        renameChatSession,
+        deleteChatSession,
         deleteChatMessage,
         clearChatHistory,
         syllabusSyncTick,
