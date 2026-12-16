@@ -16,13 +16,16 @@ export interface GeminiCallOptions {
 }
 
 export const FALLBACK_MODELS = [
+  'gemini-2.5-flash',
   'gemini-3.5-flash-lite',
   'gemini-3.8-flash',
   'gemini-3.6-flash',
   'gemini-3-flash-preview',
 ] as const;
 
-const PER_MODEL_TIMEOUT_MS = 12000;
+const PER_MODEL_TIMEOUT_MS = 30000;
+const GROQ_FALLBACK_MODEL = 'llama-3.3-70b-versatile';
+const GROQ_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
 const DAILY_AI_LIMIT = 25;
 const LOCAL_QUOTA_KEY = 'nightowl_daily_quota_v1';
 
@@ -83,7 +86,7 @@ export async function fetchServerQuota(): Promise<AiQuotaInfo> {
   return Promise.resolve(getLocalQuota());
 }
 
-// --- Shared Direct Browser Gemini Caller With Automatic Model Fallback ---
+// --- Shared Direct Browser Gemini Caller With Automatic Model + Groq Fallback ---
 export interface GeminiRestPart {
   text?: string;
   inlineData?: {
@@ -116,12 +119,124 @@ function resolveBrowserGeminiApiKey(): string {
   return (fromVite || fromProcess || '').trim();
 }
 
+function resolveBrowserGroqApiKey(): string {
+  return (import.meta.env?.VITE_GROQ_API_KEY || '').trim();
+}
+
+async function callGroqFallback(
+  payload: GeminiRestPayload,
+  groqApiKey: string,
+  options?: GeminiCallOptions
+): Promise<string> {
+  options?.onStatusChange?.('Switching to Groq instant backup...');
+
+  const wantsJson = payload.generationConfig?.responseMimeType === 'application/json';
+  const baseSystemText = (payload.systemInstruction?.parts || [])
+    .map((p) => p.text || '')
+    .filter(Boolean)
+    .join('\n\n')
+    .trim();
+
+  const schemaClause =
+    wantsJson && payload.generationConfig?.responseSchema
+      ? `\n\nReturn strictly valid JSON (no markdown fences) matching this JSON schema:\n${JSON.stringify(payload.generationConfig.responseSchema)}`
+      : wantsJson
+        ? '\n\nReturn strictly valid JSON output.'
+        : '';
+
+  const messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [];
+  const fullSystem = `${baseSystemText}${schemaClause}`.trim();
+  if (fullSystem) {
+    messages.push({ role: 'system', content: fullSystem });
+  }
+
+  let hasImageOnlyTurn = false;
+  for (const turn of payload.contents) {
+    const textContent = (turn.parts || [])
+      .map((p) => p.text || '')
+      .filter(Boolean)
+      .join('\n\n')
+      .trim();
+    const hadInlineData = (turn.parts || []).some((p) => Boolean(p.inlineData?.data));
+    if (textContent) {
+      messages.push({
+        role: turn.role === 'model' ? 'assistant' : 'user',
+        content: textContent,
+      });
+    } else if (hadInlineData) {
+      hasImageOnlyTurn = true;
+    }
+  }
+
+  if (messages.filter((m) => m.role === 'user').length === 0) {
+    if (hasImageOnlyTurn) {
+      throw new Error('Image upload requires Gemini Vision, which is currently unavailable. Please try again in a moment.');
+    }
+    throw new Error('No prompt content provided for Groq fallback.');
+  }
+
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), PER_MODEL_TIMEOUT_MS);
+
+  try {
+    const body: Record<string, unknown> = {
+      model: GROQ_FALLBACK_MODEL,
+      messages,
+      temperature: payload.generationConfig?.temperature ?? 0.4,
+    };
+    if (wantsJson) {
+      body.response_format = { type: 'json_object' };
+    }
+
+    const res = await fetch(GROQ_ENDPOINT, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${groqApiKey}`,
+      },
+      signal: controller.signal,
+      body: JSON.stringify(body),
+    });
+
+    const rawBody = await res.text();
+    let parsed: {
+      choices?: Array<{ message?: { content?: string } }>;
+      error?: { message?: string };
+    } | null = null;
+    try {
+      parsed = JSON.parse(rawBody);
+    } catch {
+      parsed = null;
+    }
+
+    if (!res.ok) {
+      const errMsg = parsed?.error?.message || rawBody.slice(0, 250) || `HTTP ${res.status}`;
+      throw new Error(`Groq fallback error (${res.status}): ${errMsg}`);
+    }
+
+    const text = parsed?.choices?.[0]?.message?.content?.trim() || '';
+    if (!text) {
+      throw new Error('Groq returned an empty response.');
+    }
+    return text;
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error('Groq backup timed out after 30 seconds. Please try again.');
+    }
+    throw err instanceof Error ? err : new Error(String(err));
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
+}
+
 export async function callGeminiWithFallback(
   payload: GeminiRestPayload,
   options?: GeminiCallOptions
 ): Promise<string> {
   const apiKey = resolveBrowserGeminiApiKey();
-  if (!apiKey) {
+  const groqApiKey = resolveBrowserGroqApiKey();
+
+  if (!apiKey && !groqApiKey) {
     throw new Error(
       'Missing VITE_GEMINI_API_KEY / GEMINI_API_KEY in browser environment. Add VITE_GEMINI_API_KEY in Vercel Environment Variables and redeploy.'
     );
@@ -129,99 +244,116 @@ export async function callGeminiWithFallback(
 
   let lastError: Error | null = null;
 
-  for (let i = 0; i < FALLBACK_MODELS.length; i++) {
-    const model = FALLBACK_MODELS[i];
-    const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), PER_MODEL_TIMEOUT_MS);
-
-    try {
-      if (i > 0) {
-        options?.onStatusChange?.('Switching to backup model...');
-      }
-
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          signal: controller.signal,
-          body: JSON.stringify(payload),
-        }
-      );
-
-      const rawBody = await res.text();
-      let parsed: {
-        candidates?: Array<{
-          content?: { parts?: Array<{ text?: string }> };
-          finishReason?: string;
-        }>;
-        promptFeedback?: { blockReason?: string };
-        error?: { code?: number; status?: string; message?: string };
-      } | null = null;
+  if (apiKey) {
+    for (let i = 0; i < FALLBACK_MODELS.length; i++) {
+      const model = FALLBACK_MODELS[i];
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), PER_MODEL_TIMEOUT_MS);
 
       try {
-        parsed = JSON.parse(rawBody);
-      } catch {
-        parsed = null;
-      }
+        if (i > 0) {
+          options?.onStatusChange?.('Switching to backup model...');
+        }
 
-      if (!res.ok) {
-        const apiMsg =
-          parsed?.error?.message ||
-          (rawBody ? rawBody.slice(0, 300) : '') ||
-          `HTTP ${res.status} ${res.statusText}`;
-        const statusLabel = parsed?.error?.status ? ` [${parsed.error.status}]` : '';
-        lastError = new Error(`Gemini error (${res.status}${statusLabel}): ${apiMsg}`);
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            signal: controller.signal,
+            body: JSON.stringify(payload),
+          }
+        );
 
-        // Immediately catch 503, 429, or 404 and silently try the next model in the fallback list
-        if (res.status === 503 || res.status === 429 || res.status === 404) {
+        const rawBody = await res.text();
+        let parsed: {
+          candidates?: Array<{
+            content?: { parts?: Array<{ text?: string }> };
+            finishReason?: string;
+          }>;
+          promptFeedback?: { blockReason?: string };
+          error?: { code?: number; status?: string; message?: string };
+        } | null = null;
+
+        try {
+          parsed = JSON.parse(rawBody);
+        } catch {
+          parsed = null;
+        }
+
+        if (!res.ok) {
+          const apiMsg =
+            parsed?.error?.message ||
+            (rawBody ? rawBody.slice(0, 300) : '') ||
+            `HTTP ${res.status} ${res.statusText}`;
+          const statusLabel = parsed?.error?.status ? ` [${parsed.error.status}]` : '';
+          lastError = new Error(`Gemini error (${res.status}${statusLabel}): ${apiMsg}`);
+
+          // Immediately catch 503, 429, or 404 and silently try the next model in the fallback list
+          if (res.status === 503 || res.status === 429 || res.status === 404) {
+            continue;
+          }
+          if (groqApiKey) {
+            break;
+          }
+          throw lastError;
+        }
+
+        const candidate = parsed?.candidates?.[0];
+        const rawText =
+          candidate?.content?.parts
+            ?.map((p) => p.text || '')
+            .join('')
+            .trim() || '';
+
+        if (!rawText) {
+          const reason =
+            parsed?.promptFeedback?.blockReason ||
+            candidate?.finishReason ||
+            'Empty response from Gemini API';
+          lastError = new Error(`Gemini returned no reply text (${reason}).`);
+          if (groqApiKey) {
+            continue;
+          }
+          throw lastError;
+        }
+
+        return rawText;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          lastError = new Error(
+            `Model ${model} timed out after 30 seconds. Trying backup model...`
+          );
+          if (i < FALLBACK_MODELS.length - 1 || groqApiKey) {
+            continue;
+          }
+          throw new Error(
+            'All Gemini models timed out after 30s each on this connection. Please try again.'
+          );
+        }
+        if (err instanceof TypeError) {
+          // Network-level glitch: try next model or surface if last
+          lastError = err;
           continue;
         }
-        throw lastError;
-      }
-
-      const candidate = parsed?.candidates?.[0];
-      const rawText =
-        candidate?.content?.parts
-          ?.map((p) => p.text || '')
-          .join('')
-          .trim() || '';
-
-      if (!rawText) {
-        const reason =
-          parsed?.promptFeedback?.blockReason ||
-          candidate?.finishReason ||
-          'Empty response from Gemini API';
-        throw new Error(`Gemini returned no reply text (${reason}).`);
-      }
-
-      return rawText;
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
-        lastError = new Error(
-          `Model ${model} timed out after 12 seconds. Trying backup model...`
-        );
-        if (i < FALLBACK_MODELS.length - 1) {
-          continue;
+        if (groqApiKey) {
+          lastError = err instanceof Error ? err : new Error(String(err));
+          break;
         }
-        throw new Error(
-          'All Gemini models timed out after 12s each on this connection. Please try again.'
-        );
+        if (err instanceof Error) {
+          throw err;
+        }
+        throw new Error(String(err));
+      } finally {
+        window.clearTimeout(timeoutId);
       }
-      if (err instanceof TypeError) {
-        // Network-level glitch: try next model or surface if last
-        lastError = err;
-        continue;
-      }
-      if (err instanceof Error) {
-        throw err;
-      }
-      throw new Error(String(err));
-    } finally {
-      window.clearTimeout(timeoutId);
     }
+  }
+
+  if (groqApiKey) {
+    return callGroqFallback(payload, groqApiKey, options);
   }
 
   throw lastError || new Error('All Gemini models are currently unavailable. Please try again.');
