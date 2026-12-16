@@ -11,6 +11,8 @@ import { PomodoroPage } from './pages/PomodoroPage';
 import { AttendancePage } from './pages/AttendancePage';
 import { DoubtSolverPage } from './pages/DoubtSolverPage';
 import { TextbooksPage } from './pages/TextbooksPage';
+import { ChatPage } from './pages/ChatPage';
+import { FloatingOwlChat } from './components/FloatingOwlChat';
 
 export default function App() {
   return (
@@ -28,10 +30,12 @@ export default function App() {
               <Route path="/quiz-maker" element={<QuizMakerPage />} />
               <Route path="/pomodoro" element={<PomodoroPage />} />
               <Route path="/attendance-calculator" element={<AttendancePage />} />
+              <Route path="/chat" element={<ChatPage />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </main>
           <Footer />
+          <FloatingOwlChat />
           <OfflineIndicator />
         </div>
       </StudyProvider>

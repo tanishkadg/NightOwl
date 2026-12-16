@@ -12,6 +12,7 @@ import {
   FileCheck2,
   GraduationCap,
   Layers,
+  MessageCircle,
   MessageSquareHeart,
   Palette,
   Plus,
@@ -134,6 +135,7 @@ export const Navbar: React.FC = () => {
     { to: '/quiz-maker', label: copy.nav.quizzes, short: 'Quiz', icon: Layers },
     { to: '/pomodoro', label: copy.nav.pomodoro, short: 'Focus', icon: Timer },
     { to: '/attendance-calculator', label: copy.nav.attendance, short: 'Attend', icon: CheckCircle2 },
+    { to: '/chat', label: copy.nav.chat, short: 'Chat', icon: MessageCircle },
   ];
 
   const handleGoogleSync = async () => {
@@ -351,8 +353,22 @@ export const Navbar: React.FC = () => {
             {settingsTab === 'profile' && (
               <div className="mt-5 space-y-5">
                 <p className="text-xs text-[var(--text-secondary)]">
-                  Auto-saved locally. Planner, Mock Tests, and PYQs use your course below to pre-load matching subjects and board patterns.
+                  Auto-saved locally. Planner, Mock Tests, PYQs, and NightOwl Chat personalize to your profile below.
                 </p>
+
+                <label className="block">
+                  <span className="block text-xs font-semibold text-[var(--text-muted)] mb-1.5">
+                    Your Name / Nickname
+                  </span>
+                  <input
+                    type="text"
+                    maxLength={40}
+                    value={profile.studentName || ''}
+                    onChange={(e) => setProfile((p) => ({ ...p, studentName: e.target.value }))}
+                    placeholder="e.g. Tanishka, Aarav (leave blank for Bro / Dost)"
+                    className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm font-medium text-[var(--text-primary)] focus:outline-2 focus:outline-[var(--accent)] min-h-[44px]"
+                  />
+                </label>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   <label className="block">

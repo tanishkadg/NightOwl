@@ -12,13 +12,14 @@ import {
   FileText,
   Flame,
   Loader2,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
   X,
 } from 'lucide-react';
 import { useStudy } from '../context/StudyContext';
-import { t } from '../lib/i18n';
 import { generateSyllabusAi, verifySyllabusIndexAi } from '../lib/geminiClient';
+import { t } from '../lib/i18n';
 import { prepareImageFile, preparePdfFile, type PreparedMediaPayload } from '../lib/media';
 import { buildStudyCacheKey, readStudyCache, writeStudyCache } from '../lib/storage';
 import { usePageSeo } from '../lib/seo';
@@ -111,7 +112,7 @@ function addDays(dateStr: string, days: number): string {
 
 export const TextbooksPage: React.FC = () => {
   const navigate = useNavigate();
-  const { profile, prefs, activeSubjects, setExamPlans, setQuota, openSettings } = useStudy();
+  const { profile, prefs, activeSubjects, setExamPlans, setQuota, openSettings, syllabusSyncTick } = useStudy();
   const copy = t(prefs.uiLanguage);
   const tb = copy.textbooks;
 
@@ -173,9 +174,10 @@ export const TextbooksPage: React.FC = () => {
         stream: profile.stream,
         medium: profile.medium,
         subject: cleanSubj,
+        forceRefresh: forceNetwork,
       });
 
-      setQuota(res.quota);
+      if (res.quota) setQuota(res.quota);
       const formatted: VerifiedChapterItem[] = res.chapters.map((c) => ({
         title: c.title,
         weightageHint: c.weightageHint,
@@ -187,7 +189,25 @@ export const TextbooksPage: React.FC = () => {
     [profile.board, profile.classYear, profile.medium, profile.stream, setQuota]
   );
 
-  // Auto-load official chapters automatically whenever saved Board/Class/Stream/Subject changes (zero typing)
+  const handleManualRefreshSyllabus = async () => {
+    const cleanSubj = selectedSubject.trim();
+    if (!cleanSubj || loadingChapters) return;
+    setChapterError(null);
+    setLoadingChapters(true);
+    try {
+      const list = await loadChaptersForSubject(cleanSubj, true);
+      setChapters(list);
+      setChapterSourceNote(
+        `Re-fetched all ${list.length} official chapters for ${profile.classYear} ${cleanSubj} (${profile.board})`
+      );
+    } catch (err) {
+      setChapterError(err instanceof Error ? err.message : 'Unable to refresh syllabus right now.');
+    } finally {
+      setLoadingChapters(false);
+    }
+  };
+
+  // Auto-load official chapters automatically whenever saved Board/Class/Stream/Subject or background sync changes (zero typing)
   useEffect(() => {
     const cleanSubj = selectedSubject.trim();
     if (!cleanSubj) return;
@@ -198,8 +218,7 @@ export const TextbooksPage: React.FC = () => {
       profile.medium,
       cleanSubj,
     ]);
-    if (lastLoadedKeyRef.current === key) return;
-    lastLoadedKeyRef.current = key;
+    if (lastLoadedKeyRef.current === key && syllabusSyncTick === 0) return;
 
     let cancelled = false;
     setChapterError(null);
@@ -208,11 +227,15 @@ export const TextbooksPage: React.FC = () => {
 
     const cached = readStudyCache<VerifiedChapterItem[]>('syllabus', key);
     if (cached && cached.length > 0) {
+      lastLoadedKeyRef.current = key;
       setChapters(cached);
-      setChapterSourceNote(`Auto-loaded ${cached.length} official chapters for ${cleanSubj} (offline cache)`);
+      setChapterSourceNote(`Auto-loaded all ${cached.length} official chapters for ${cleanSubj} (offline cache)`);
       setLoadingChapters(false);
       return;
     }
+
+    if (lastLoadedKeyRef.current === key) return;
+    lastLoadedKeyRef.current = key;
 
     setLoadingChapters(true);
     setChapterSourceNote(null);
@@ -221,7 +244,7 @@ export const TextbooksPage: React.FC = () => {
         if (cancelled) return;
         setChapters(list);
         setChapterSourceNote(
-          `Auto-loaded ${list.length} official chapters for ${profile.classYear} ${cleanSubj} (${profile.board})`
+          `Auto-loaded all ${list.length} official chapters for ${profile.classYear} ${cleanSubj} (${profile.board})`
         );
       })
       .catch((err) => {
@@ -235,7 +258,7 @@ export const TextbooksPage: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [selectedSubject, profile, loadChaptersForSubject]);
+  }, [selectedSubject, profile, loadChaptersForSubject, syllabusSyncTick]);
 
   const toggleWeakSubject = (subj: string) => {
     setWeakSubjects((prev) =>
@@ -425,7 +448,7 @@ export const TextbooksPage: React.FC = () => {
         customNotes: indexNotes.trim(),
       });
 
-      setQuota(res.quota);
+      if (res.quota) setQuota(res.quota);
       setVerification(res.verification);
     } catch (err) {
       setVerifyError(err instanceof Error ? err.message : 'Verification failed right now.');
@@ -572,16 +595,24 @@ export const TextbooksPage: React.FC = () => {
 
         {/* Right Card: Auto-Loaded Official Chapters Preview */}
         <div className="lg:col-span-6 rounded-3xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 sm:p-6 space-y-4">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <h2 className="text-base font-bold text-[var(--text-primary)]">
-                {selectedSubject} — Official Chapters
+                {selectedSubject} — Official Chapters ({chapters.length})
               </h2>
               {chapterSourceNote && (
                 <p className="text-xs text-[var(--status-ok)] mt-0.5">{chapterSourceNote}</p>
               )}
             </div>
-            {loadingChapters && <Loader2 className="w-4 h-4 animate-spin text-[var(--accent)]" />}
+            <button
+              type="button"
+              onClick={() => void handleManualRefreshSyllabus()}
+              disabled={loadingChapters}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs font-semibold text-[var(--accent)] hover:border-[var(--accent)] disabled:opacity-50 transition-colors cursor-pointer shrink-0"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingChapters ? 'animate-spin' : ''}`} />
+              <span>{tb.refreshBtn}</span>
+            </button>
           </div>
 
           {chapterError && (

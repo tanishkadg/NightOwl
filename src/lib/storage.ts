@@ -1,13 +1,18 @@
 const CLIENT_ID_KEY = 'nightowl_client_id';
 const LEGACY_CACHE_PREFIX = 'nightowl_study_cache_v1_';
 const STUDY_CACHE_PREFIX = 'nightowl_study_cache_v2_';
+const FULL_SYLLABUS_MIGRATION_KEY = 'nightowl_full_syllabus_v3_migrated';
 const MAX_CACHE_ENTRIES_PER_KIND = 30;
 
-// Purge legacy v1 study caches once on module load so malformed delimiter items never persist
+// Purge legacy v1 caches and pre-upgrade partial syllabus cache once on module load
 try {
   (['syllabus', 'mock', 'pyq'] as const).forEach((k) => {
     localStorage.removeItem(`${LEGACY_CACHE_PREFIX}${k}`);
   });
+  if (!localStorage.getItem(FULL_SYLLABUS_MIGRATION_KEY)) {
+    localStorage.removeItem(`${STUDY_CACHE_PREFIX}syllabus`);
+    localStorage.setItem(FULL_SYLLABUS_MIGRATION_KEY, '1');
+  }
 } catch {
   // Ignore storage errors
 }

@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   FileCheck2,
   Layers,
+  MessageCircle,
   Timer,
 } from 'lucide-react';
 import { useStudy } from '../context/StudyContext';
@@ -31,6 +32,12 @@ export const HomePage: React.FC = () => {
   const activeMistakesCount = mistakeVault.filter((m) => !m.mastered).length;
 
   const tools = [
+    {
+      to: '/chat',
+      title: copy.tools.chatTitle,
+      desc: copy.tools.chatDesc,
+      icon: MessageCircle,
+    },
     {
       to: '/doubt-solver',
       title: copy.tools.doubtTitle,

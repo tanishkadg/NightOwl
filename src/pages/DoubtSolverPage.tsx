@@ -14,8 +14,8 @@ import {
   X,
 } from 'lucide-react';
 import { useStudy } from '../context/StudyContext';
-import { t } from '../lib/i18n';
 import { solveDoubtPass1Ai, verifyDoubtPass2Ai } from '../lib/geminiClient';
+import { t } from '../lib/i18n';
 import { prepareImageFile, preparePdfFile, type PreparedMediaPayload } from '../lib/media';
 import { readStorage, writeStorage } from '../lib/storage';
 import { usePageSeo } from '../lib/seo';
@@ -160,7 +160,7 @@ export const DoubtSolverPage: React.FC = () => {
         imageMimeType: media?.imageMimeType || 'image/jpeg',
       });
 
-      setQuota(pass1Res.quota);
+      if (pass1Res.quota) setQuota(pass1Res.quota);
 
       // Pass 2: Independent Verification Audit
       setSolvePhase('pass2');

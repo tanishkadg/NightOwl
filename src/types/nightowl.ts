@@ -43,6 +43,7 @@ export interface StudentProfile {
   classYear: ClassOption;
   stream: StreamOption;
   medium: MediumOption;
+  studentName?: string;
 }
 
 export interface DisplayPreferences {
@@ -250,5 +251,15 @@ export interface TextbookVerificationResult {
   extraInApp: string[];
   summary: string;
   verifiedChapters: VerifiedChapterItem[];
+}
+
+// Tool 8: Chat with NightOwl Study Buddy
+export interface OwlChatMessage {
+  id: string;
+  role: 'user' | 'owl';
+  content: string;
+  verifiedCalculation?: boolean;
+  followUpSuggestions?: string[];
+  createdAt: string;
 }
 

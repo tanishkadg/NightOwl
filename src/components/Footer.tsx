@@ -38,6 +38,9 @@ export const Footer: React.FC = () => {
           <Link to="/attendance-calculator" className="hover:text-[var(--text-primary)] transition-colors">
             {copy.nav.attendance}
           </Link>
+          <Link to="/chat" className="hover:text-[var(--text-primary)] transition-colors">
+            {copy.nav.chat}
+          </Link>
           <button
             type="button"
             onClick={() => setCloudModalOpen(true)}

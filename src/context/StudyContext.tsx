@@ -8,12 +8,23 @@ import type {
   ExamPlan,
   FeedbackEntry,
   MistakeItem,
+  OwlChatMessage,
   PomodoroStats,
   StudentProfile,
   StudyDeck,
 } from '../types/nightowl';
-import { getLocalQuota } from '../lib/geminiClient';
-import { readStorage, writeStorage } from '../lib/storage';
+import {
+  chatWithNightOwlAi,
+  fetchServerQuota,
+  generateSyllabusAi,
+} from '../lib/geminiClient';
+import {
+  buildStudyCacheKey,
+  readStorage,
+  readStudyCache,
+  writeStorage,
+  writeStudyCache,
+} from '../lib/storage';
 import {
   dispatchBrowserNotification,
   getNotificationPermissionState,
@@ -29,6 +40,7 @@ const DEFAULT_PROFILE: StudentProfile = {
   classYear: '12th',
   stream: 'Science PCM',
   medium: 'English',
+  studentName: '',
 };
 
 const DEFAULT_PREFS: DisplayPreferences = {
@@ -96,12 +108,22 @@ interface StudyContextValue {
   toggleCourseSubject: (subjectName: string) => void;
   addCustomCourseSubject: (subjectName: string) => void;
   resetCourseSubjects: () => void;
+  chatMessages: OwlChatMessage[];
+  chatLoading: boolean;
+  chatError: string | null;
+  sendChatMessage: (text: string) => Promise<void>;
+  deleteChatMessage: (id: string) => void;
+  clearChatHistory: () => void;
+  syllabusSyncTick: number;
 }
 
 const StudyContext = createContext<StudyContextValue | null>(null);
 
 export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [profile, setProfile] = useState<StudentProfile>(() => readStorage('nightowl_profile', DEFAULT_PROFILE));
+  const [profile, setProfile] = useState<StudentProfile>(() => ({
+    ...DEFAULT_PROFILE,
+    ...readStorage<Partial<StudentProfile>>('nightowl_profile', DEFAULT_PROFILE),
+  }));
   const [prefs, setPrefs] = useState<DisplayPreferences>(() => ({
     ...DEFAULT_PREFS,
     ...readStorage<Partial<DisplayPreferences>>('nightowl_prefs', DEFAULT_PREFS),
@@ -113,7 +135,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [attendanceSubjects, setAttendanceSubjects] = useState<AttendanceSubject[]>(() =>
     readStorage('nightowl_attendance', DEFAULT_ATTENDANCE)
   );
-  const [quota, setQuota] = useState<AiQuotaInfo>(() => getLocalQuota());
+  const [quota, setQuota] = useState<AiQuotaInfo>({ used: 0, remaining: 25, limit: 25 });
   const [user, setUser] = useState<User | null>(null);
   const [cloudModalOpen, setCloudModalOpen] = useState(false);
   const [displayModalOpen, setDisplayModalOpen] = useState(false);
@@ -125,6 +147,12 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [feedbackEntries, setFeedbackEntries] = useState<FeedbackEntry[]>(() =>
     readStorage('nightowl_feedback', [])
   );
+  const [chatMessages, setChatMessages] = useState<OwlChatMessage[]>(() =>
+    readStorage<OwlChatMessage[]>('nightowl_owl_chat_v1', [])
+  );
+  const [chatLoading, setChatLoading] = useState(false);
+  const [chatError, setChatError] = useState<string | null>(null);
+  const [syllabusSyncTick, setSyllabusSyncTick] = useState(0);
   const [notificationPermission, setNotificationPermission] = useState<NotificationPermission | 'unsupported'>(() =>
     getNotificationPermissionState()
   );
@@ -355,6 +383,68 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   useEffect(() => writeStorage('nightowl_pomodoro', pomodoroStats), [pomodoroStats]);
   useEffect(() => writeStorage('nightowl_attendance', attendanceSubjects), [attendanceSubjects]);
   useEffect(() => writeStorage('nightowl_feedback', feedbackEntries), [feedbackEntries]);
+  useEffect(() => writeStorage('nightowl_owl_chat_v1', chatMessages.slice(-40)), [chatMessages]);
+
+  const sendChatMessage = useCallback(
+    async (text: string) => {
+      const clean = text.trim();
+      if (!clean || chatLoading) return;
+
+      const userMsg: OwlChatMessage = {
+        id: `chat-u-${Date.now()}`,
+        role: 'user',
+        content: clean,
+        createdAt: new Date().toISOString(),
+      };
+
+      const priorHistory = chatMessages.slice(-12);
+      const nextHistory = [...chatMessages, userMsg];
+      setChatMessages(nextHistory);
+      setChatLoading(true);
+      setChatError(null);
+
+      try {
+        const res = await chatWithNightOwlAi({
+          userMessage: clean,
+          history: priorHistory,
+          board: profile.board,
+          classYear: profile.classYear,
+          stream: profile.stream,
+          medium: profile.medium,
+          studentName: profile.studentName || '',
+          uiLanguage: prefs.uiLanguage,
+          activeSubjects,
+        });
+        if (res.quota) {
+          setQuota(res.quota);
+        }
+
+        const owlMsg: OwlChatMessage = {
+          id: `chat-o-${Date.now()}`,
+          role: 'owl',
+          content: res.reply,
+          verifiedCalculation: res.calculationChecked,
+          followUpSuggestions: res.followUpSuggestions,
+          createdAt: new Date().toISOString(),
+        };
+        setChatMessages((prev) => [...prev, owlMsg]);
+      } catch (err) {
+        setChatError(err instanceof Error ? err.message : 'NightOwl could not reply right now.');
+      } finally {
+        setChatLoading(false);
+      }
+    },
+    [activeSubjects, chatLoading, chatMessages, prefs.uiLanguage, profile.board, profile.classYear, profile.medium, profile.stream, profile.studentName]
+  );
+
+  const deleteChatMessage = useCallback((id: string) => {
+    setChatMessages((prev) => prev.filter((m) => m.id !== id));
+  }, []);
+
+  const clearChatHistory = useCallback(() => {
+    setChatMessages([]);
+    setChatError(null);
+  }, []);
 
   // Run daily funny study reminder check (max 1-2 per day when enabled & granted)
   useEffect(() => {
@@ -427,8 +517,60 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
   }, [activeSubjects]);
 
+  // Background full-syllabus pre-fetcher whenever course profile or subjects change
+  useEffect(() => {
+    let cancelled = false;
+
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        for (const subj of activeSubjects) {
+          if (cancelled) return;
+          const cleanSubj = subj.trim();
+          if (!cleanSubj) continue;
+          const cacheKey = buildStudyCacheKey([
+            profile.board,
+            profile.classYear,
+            profile.stream,
+            profile.medium,
+            cleanSubj,
+          ]);
+          const existing = readStudyCache<Array<{ title: string }>>('syllabus', cacheKey);
+          if (existing && existing.length > 0) continue;
+
+          try {
+            const res = await generateSyllabusAi({
+              board: profile.board,
+              classYear: profile.classYear,
+              stream: profile.stream,
+              medium: profile.medium,
+              subject: cleanSubj,
+              consumeQuota: false,
+            });
+            if (!cancelled && res.chapters.length > 0) {
+              writeStudyCache('syllabus', cacheKey, res.chapters);
+              setSyllabusSyncTick((t) => t + 1);
+            }
+          } catch {
+            // Stop silent background sync if server/key is unavailable
+            break;
+          }
+        }
+      })();
+    }, 1200);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [profile.board, profile.classYear, profile.stream, profile.medium, activeSubjects]);
+
   const refreshQuota = useCallback(async () => {
-    setQuota(getLocalQuota());
+    try {
+      const q = await fetchServerQuota();
+      setQuota(q);
+    } catch {
+      // Ignore transient quota fetch error
+    }
   }, []);
 
   useEffect(() => {
@@ -568,6 +710,13 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         toggleCourseSubject,
         addCustomCourseSubject,
         resetCourseSubjects,
+        chatMessages,
+        chatLoading,
+        chatError,
+        sendChatMessage,
+        deleteChatMessage,
+        clearChatHistory,
+        syllabusSyncTick,
       }}
     >
       {children}

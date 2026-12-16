@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BookOpenCheck,
@@ -11,12 +11,12 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useStudy } from '../context/StudyContext';
-import { t } from '../lib/i18n';
 import {
   evaluateTheoryAnswerAi,
   generateMockTestAi,
   generatePyqsAi,
 } from '../lib/geminiClient';
+import { t } from '../lib/i18n';
 import { buildStudyCacheKey, readStudyCache, writeStudyCache } from '../lib/storage';
 import { usePageSeo } from '../lib/seo';
 import type {
@@ -57,12 +57,35 @@ export const MockTestsPage: React.FC = () => {
     faqs: MOCK_FAQS,
   });
 
-  const { profile, prefs, setQuota, mistakeVault, logMistake, markMistakeMastered, openSettings, activeSubjects } = useStudy();
+  const {
+    profile,
+    prefs,
+    setQuota,
+    mistakeVault,
+    logMistake,
+    markMistakeMastered,
+    openSettings,
+    activeSubjects,
+    syllabusSyncTick,
+  } = useStudy();
   const mk = t(prefs.uiLanguage).mocks;
   const suggestedSubjects = activeSubjects;
   const [mode, setMode] = useState<ToolMode>('mock');
   const [subject, setSubject] = useState(suggestedSubjects[0] || 'Physics');
   const [chapterScope, setChapterScope] = useState('Full Syllabus');
+
+  const cachedChapters = useMemo(() => {
+    const cleanSubj = subject.trim();
+    if (!cleanSubj) return [];
+    const key = buildStudyCacheKey([
+      profile.board,
+      profile.classYear,
+      profile.stream,
+      profile.medium,
+      cleanSubj,
+    ]);
+    return readStudyCache<Array<{ title: string }>>('syllabus', key) || [];
+  }, [profile.board, profile.classYear, profile.stream, profile.medium, subject, syllabusSyncTick]);
 
   useEffect(() => {
     setSubject((prev) => (suggestedSubjects.includes(prev) ? prev : suggestedSubjects[0] || prev));
@@ -136,7 +159,7 @@ export const MockTestsPage: React.FC = () => {
         },
         { onStatusChange: (msg) => setStatusMessage(msg) }
       );
-      setQuota(res.quota);
+      if (res.quota) setQuota(res.quota);
       const list = res.questions || [];
       writeStudyCache('mock', cacheKey, list);
       setQuestions(list);
@@ -185,7 +208,7 @@ export const MockTestsPage: React.FC = () => {
         },
         { onStatusChange: (msg) => setStatusMessage(msg) }
       );
-      setQuota(res.quota);
+      if (res.quota) setQuota(res.quota);
       const extra = (res.questions || []).map((q, i) => ({
         ...q,
         id: `${q.id || 'q'}_b${nextBatch}_${i}`,
@@ -240,7 +263,7 @@ export const MockTestsPage: React.FC = () => {
         },
         { onStatusChange: (msg) => setStatusMessage(msg) }
       );
-      setQuota(res.quota);
+      if (res.quota) setQuota(res.quota);
       const list = res.pyqs || [];
       writeStudyCache('pyq', cacheKey, list);
       setPyqs(list);
@@ -285,7 +308,7 @@ export const MockTestsPage: React.FC = () => {
         },
         { onStatusChange: (msg) => setStatusMessage(msg) }
       );
-      setQuota(res.quota);
+      if (res.quota) setQuota(res.quota);
       const extra = (res.pyqs || []).map((p, i) => ({
         ...p,
         id: `${p.id || 'pyq'}_b${nextBatch}_${i}`,
@@ -349,7 +372,7 @@ export const MockTestsPage: React.FC = () => {
         },
         { onStatusChange: (msg) => setStatusMessage(msg) }
       );
-      setQuota(res.quota);
+      if (res.quota) setQuota(res.quota);
       setTheoryEvals((prev) => ({ ...prev, [q.id]: res.evaluation }));
 
       if (!res.evaluation.isMastered) {
@@ -496,9 +519,16 @@ export const MockTestsPage: React.FC = () => {
                   type="text"
                   value={chapterScope}
                   onChange={(e) => setChapterScope(e.target.value)}
+                  list="nightowl-chapter-scope"
                   placeholder="Full Syllabus or specific chapter name"
                   className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-sm text-[var(--text-primary)] focus:outline-2 focus:outline-[var(--accent)]"
                 />
+                <datalist id="nightowl-chapter-scope">
+                  <option value="Full Syllabus" />
+                  {cachedChapters.map((ch, idx) => (
+                    <option key={`${ch.title}-${idx}`} value={ch.title} />
+                  ))}
+                </datalist>
               </label>
 
               <div className="sm:col-span-3">
@@ -525,6 +555,41 @@ export const MockTestsPage: React.FC = () => {
                 )}
               </div>
             </div>
+
+            {cachedChapters.length > 0 && (
+              <div className="space-y-1.5 pt-1">
+                <div className="text-[11px] font-medium text-[var(--text-muted)]">
+                  Cached Textbook Chapters for {subject} ({cachedChapters.length} loaded):
+                </div>
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+                  <button
+                    type="button"
+                    onClick={() => setChapterScope('Full Syllabus')}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                      chapterScope === 'Full Syllabus'
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
+                        : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    Full Syllabus
+                  </button>
+                  {cachedChapters.map((ch, idx) => (
+                    <button
+                      key={`${ch.title}-${idx}`}
+                      type="button"
+                      onClick={() => setChapterScope(ch.title)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                        chapterScope === ch.title
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
+                          : 'border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {String(idx + 1).padStart(2, '0')}. {ch.title}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -952,7 +1017,7 @@ export const MockTestsPage: React.FC = () => {
 
                   <div className="rounded-2xl border border-[var(--status-bad)]/30 bg-[var(--status-bad)]/5 p-3.5 text-xs">
                     <div className="font-semibold text-[var(--status-bad)] mb-1">{mk.vaultPrevLabel}</div>
-                    <div className="text-[var(--text-secondary)]">
+                    <div className="text-[var(--text-secondary)] overflow-x-auto">
                       <MathText text={item.previousAnswer} />
                     </div>
                   </div>
@@ -960,7 +1025,7 @@ export const MockTestsPage: React.FC = () => {
                   {showRight && (
                     <div className="rounded-2xl border border-[var(--status-ok)]/30 bg-[var(--status-ok)]/5 p-3.5 text-xs space-y-2">
                       <div className="font-semibold text-[var(--status-ok)]">{mk.vaultRightLabel}</div>
-                      <div className="text-[var(--text-primary)]">
+                      <div className="text-[var(--text-primary)] overflow-x-auto">
                         <MathText text={item.correctStepOrAnswer} />
                       </div>
                       {item.missedPoints && item.missedPoints.length > 0 && (

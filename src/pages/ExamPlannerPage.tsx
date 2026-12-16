@@ -16,8 +16,8 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useStudy } from '../context/StudyContext';
-import { t } from '../lib/i18n';
 import { generateSyllabusAi } from '../lib/geminiClient';
+import { t } from '../lib/i18n';
 import { buildStudyCacheKey, readStudyCache, writeStudyCache } from '../lib/storage';
 import { usePageSeo } from '../lib/seo';
 import type {
@@ -78,7 +78,16 @@ export const ExamPlannerPage: React.FC = () => {
     faqs: EXAM_FAQS,
   });
 
-  const { profile, prefs, examPlans, setExamPlans, setQuota, openSettings, activeSubjects } = useStudy();
+  const {
+    profile,
+    prefs,
+    examPlans,
+    setExamPlans,
+    setQuota,
+    openSettings,
+    activeSubjects,
+    syllabusSyncTick,
+  } = useStudy();
   const copy = t(prefs.uiLanguage);
   const pl = copy.planner;
   const today = toDateStr(new Date());
@@ -157,13 +166,16 @@ export const ExamPlannerPage: React.FC = () => {
             stream: profile.stream,
             medium: profile.medium,
             subject: subj,
+            forceRefresh,
           },
           { onStatusChange: (msg) => setStatusMessage(msg) }
         );
 
-        setQuota(res.quota);
+        if (res.quota) setQuota(res.quota);
         writeStudyCache('syllabus', cacheKey, res.chapters);
-        setCacheBadge('Official chapters auto-loaded & saved offline');
+        setCacheBadge(
+          `Loaded all ${res.chapters.length} official chapters & saved offline`
+        );
         setChapters(
           res.chapters.map((ch, idx) => ({
             id: `ch-${Date.now()}-${idx}`,
@@ -184,7 +196,7 @@ export const ExamPlannerPage: React.FC = () => {
     [pl.loadingMsg, profile.board, profile.classYear, profile.medium, profile.stream, setQuota, subject]
   );
 
-  // Auto-load official chapters automatically on mount & whenever Board/Class/Stream/Preset Subject changes
+  // Auto-load official chapters automatically on mount & whenever Board/Class/Stream/Preset Subject/background sync changes
   useEffect(() => {
     const cleanSubj = subject.trim();
     if (!cleanSubj || !presets.includes(cleanSubj)) return;
@@ -195,9 +207,14 @@ export const ExamPlannerPage: React.FC = () => {
       profile.medium,
       cleanSubj,
     ]);
-    if (lastAutoLoadedKeyRef.current === key) return;
+    if (lastAutoLoadedKeyRef.current === key && syllabusSyncTick === 0) return;
+    const cachedNow = readStudyCache<Array<{ title: string; weightageHint: string; estimatedHours: number }>>(
+      'syllabus',
+      key
+    );
+    if (lastAutoLoadedKeyRef.current === key && (!cachedNow || cachedNow.length === 0)) return;
     void fetchSyllabus(cleanSubj);
-  }, [subject, presets, profile, fetchSyllabus]);
+  }, [subject, presets, profile, fetchSyllabus, syllabusSyncTick]);
 
   const addCustomChapter = () => {
     const title = customChapter.trim();
@@ -615,12 +632,23 @@ export const ExamPlannerPage: React.FC = () => {
           {/* Chapter checklist & Difficulty Tagger */}
           {chapters.length > 0 && (
             <div className="space-y-2.5">
-              <div className="flex items-center justify-between text-xs text-[var(--text-muted)]">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
                 <span>{pl.difficultyHint}</span>
-                <span className="font-mono-nums">{chapters.filter((c) => c.selected).length} selected</span>
+                <div className="flex items-center gap-2.5">
+                  <span className="font-mono-nums">{chapters.filter((c) => c.selected).length}/{chapters.length} selected</span>
+                  <button
+                    type="button"
+                    onClick={() => void fetchSyllabus(subject, true)}
+                    disabled={loadingSyllabus}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent)] hover:border-[var(--accent)] disabled:opacity-50 cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${loadingSyllabus ? 'animate-spin' : ''}`} />
+                    <span>{pl.refreshBtn}</span>
+                  </button>
+                </div>
               </div>
               <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
-                {chapters.map((ch) => (
+                {chapters.map((ch, idx) => (
                   <div
                     key={ch.id}
                     className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
@@ -641,6 +669,9 @@ export const ExamPlannerPage: React.FC = () => {
                       )}
                       <div className="min-w-0">
                         <div className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                          <span className="font-mono-nums text-[var(--accent)] mr-1.5">
+                            {String(idx + 1).padStart(2, '0')}.
+                          </span>
                           {ch.title}
                         </div>
                         <div className="text-[11px] text-[var(--text-muted)] truncate">

@@ -10,7 +10,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 const app = express();
 const PORT = 3000;
-const DAILY_AI_LIMIT = 8;
+const DAILY_AI_LIMIT = 25;
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 
 app.set('trust proxy', 1);
@@ -167,7 +167,7 @@ const PRIMARY_MODEL_TIMEOUT_MS = 6000;
 const FALLBACK_MODEL_TIMEOUT_MS = 12000;
 
 const FALLBACK_MODELS = Array.from(
-  new Set([GEMINI_MODEL, 'gemini-3.5-flash', 'gemini-3-flash-preview', 'gemini-4-hydrogen'])
+  new Set([GEMINI_MODEL, 'gemini-4-hydrogen', 'gemini-3.5-flash-lite'])
 );
 
 function getErrorInfo(err: unknown): { status?: number; message: string } {
@@ -326,30 +326,40 @@ app.get('/api/quota', async (req: Request, res: Response) => {
   res.json(quota);
 });
 
-// --- Tool 1: Syllabus Fetch / Generate ---
+// --- Tool 1: Complete & Unabridged Textbook Syllabus Fetch / Generate ---
 app.post('/api/ai/syllabus', async (req: Request, res: Response) => {
   try {
-    const { board = 'CBSE', classYear = '12th', stream = 'Science PCM', medium = 'English', subject = '' } = req.body || {};
+    const {
+      board = 'CBSE',
+      classYear = '12th',
+      stream = 'Science PCM',
+      medium = 'English',
+      subject = '',
+      forceRefresh = false,
+      consumeQuota = true,
+    } = req.body || {};
     if (!subject || typeof subject !== 'string' || subject.trim().length < 2) {
       return res.status(400).json({ error: 'Please enter a valid subject name.' });
     }
 
     const cleanSubject = subject.trim();
-    const cacheKey = makeCacheKey([board, classYear, stream, medium, cleanSubject]);
-    const cached = await readSharedCache<Array<{ title: string; weightageHint: string; estimatedHours: number }>>(
-      'syllabus_cache',
-      cacheKey,
-      'chapters'
-    );
-
+    const cacheKey = makeCacheKey([board, classYear, stream, medium, cleanSubject, 'full_v2']);
     const rateKey = getClientRateKey(req);
-    if (cached) {
-      const quota = await getRemainingQuota(rateKey);
-      return res.json({ chapters: cached.data, cached: true, source: cached.source, quota });
+
+    if (!forceRefresh) {
+      const cached = await readSharedCache<Array<{ title: string; weightageHint: string; estimatedHours: number }>>(
+        'syllabus_cache',
+        cacheKey,
+        'chapters'
+      );
+      if (cached && cached.data.length > 0) {
+        const quota = await getRemainingQuota(rateKey);
+        return res.json({ chapters: cached.data, cached: true, source: cached.source, quota });
+      }
     }
 
     const preQuota = await getRemainingQuota(rateKey);
-    if (preQuota.remaining <= 0) {
+    if (consumeQuota !== false && preQuota.remaining <= 0) {
       return res.status(429).json({
         error: `Daily limit of ${DAILY_AI_LIMIT} fresh AI generations reached on this browser/IP. Cached boards & subjects remain unlimited!`,
         dailyLimitReached: true,
@@ -376,22 +386,41 @@ app.post('/api/ai/syllabus', async (req: Request, res: Response) => {
       required: ['chapters'],
     };
 
-    const prompt = `Generate the official, accurate chapter/unit list for:
+    const prompt = `Provide the COMPLETE, UNABRIDGED official textbook Table of Contents / chapter list from Chapter 1 all the way to the VERY FINAL chapter for:
 Board/University: ${board}
 Class/Year: ${classYear}
 Stream: ${stream}
 Medium: ${medium}
 Subject: ${cleanSubject}
 
-Return 10 to 16 realistic syllabus chapters in sequential curriculum order. Keep titles concise and authentic to ${board} (${medium} medium if applicable, or clear standard terminology). Include realistic exam weightage hint (e.g. "High Weightage · ~8 Marks") and estimated study hours (1.5 to 6).`;
+CRITICAL SYLLABUS COMPLETENESS RULES:
+1. List EVERY SINGLE CHAPTER from Chapter 1 to the final chapter of the official ${board} textbook (such as NCERT Part 1 + Part 2 combined, Maharashtra State Board Balbharati / eBalbharati textbook, ICSE/ISC, or state board official book).
+2. NEVER summarize, skip, merge, or cut off at 5 chapters—include ALL chapters (typically 10 to 26+ chapters depending on the official book, including Part 1 & Part 2 or Prose + Poetry + Grammar/Writing sections if a language textbook).
+3. Keep each chapter title exact and authentic in sequential textbook order without numbering prefixes like "1." (the UI numbers them automatically).
+4. Include realistic board exam weightageHint (e.g. "High Weightage · ~8 Marks") and estimatedHours (1.5 to 6).`;
 
     const result = await callGeminiJson<{ chapters: Array<{ title: string; weightageHint: string; estimatedHours: number }> }>(
       prompt,
-      'You are an expert Indian school board and university curriculum specialist.',
-      schema
+      'You are an authoritative Indian NCERT, Maharashtra Balbharati, ICSE, State Board, and University textbook index specialist who always returns 100% complete, unabridged chapter lists.',
+      schema,
+      10000
     );
 
-    const quotaCheck = await consumeAiQuota(rateKey);
+    const cleanedChapters = (result.chapters || [])
+      .map((ch) => ({
+        title: String(ch.title || '').replace(/^\d+[.)]\s*/, '').trim(),
+        weightageHint: ch.weightageHint || 'Board Weightage',
+        estimatedHours: Number(ch.estimatedHours) || 3,
+      }))
+      .filter((ch) => ch.title.length > 0);
+
+    const quota =
+      consumeQuota === false
+        ? await getRemainingQuota(rateKey)
+        : await (async () => {
+            const q = await consumeAiQuota(rateKey);
+            return { remaining: q.remaining, used: q.used, limit: DAILY_AI_LIMIT };
+          })();
 
     await writeSharedCache('syllabus_cache', {
       cache_key: cacheKey,
@@ -400,14 +429,107 @@ Return 10 to 16 realistic syllabus chapters in sequential curriculum order. Keep
       stream,
       medium,
       subject: cleanSubject,
-      chapters: result.chapters,
+      chapters: cleanedChapters,
     });
 
     return res.json({
-      chapters: result.chapters,
+      chapters: cleanedChapters,
       cached: false,
       source: 'gemini',
-      quota: { remaining: quotaCheck.remaining, used: quotaCheck.used, limit: DAILY_AI_LIMIT },
+      quota,
+    });
+  } catch (err) {
+    return handleAiError(res, err);
+  }
+});
+
+// --- Tool 8: Chat with NightOwl Study Buddy ---
+app.post('/api/ai/chat', async (req: Request, res: Response) => {
+  try {
+    const {
+      userMessage = '',
+      history = [],
+      board = 'CBSE',
+      classYear = '12th',
+      stream = 'Science PCM',
+      medium = 'English',
+      studentName = '',
+      uiLanguage = 'en',
+      activeSubjects = [],
+    } = req.body || {};
+
+    const cleanMessage = typeof userMessage === 'string' ? userMessage.trim() : '';
+    if (!cleanMessage) {
+      return res.status(400).json({ error: 'Please type a question for NightOwl.' });
+    }
+
+    const callName = (typeof studentName === 'string' ? studentName.trim() : '') || 'Bro / Dost';
+
+    const schema = {
+      type: 'object',
+      properties: {
+        reply: { type: 'string' },
+        calculationChecked: { type: 'boolean' },
+        followUpSuggestions: { type: 'array', items: { type: 'string' } },
+      },
+      required: ['reply', 'calculationChecked', 'followUpSuggestions'],
+    };
+
+    const recentHistory = Array.isArray(history)
+      ? history
+          .slice(-12)
+          .map((m: { role?: string; content?: string }) =>
+            `${m?.role === 'user' ? callName : 'NightOwl'}: ${String(m?.content || '')}`
+          )
+          .join('\n')
+      : '';
+
+    const langRule =
+      uiLanguage === 'hinglish'
+        ? `Respond in natural, friendly Hinglish (Hindi + English mix like a relatable Indian backbencher topper bestie—e.g. "Sun ${callName}, yeh topic ekdum halwa hai...", "Simple fundaa yeh hai ${callName}...", "Chinta mat kar ${callName}").`
+        : `Respond in crisp, witty, relatable English like a supportive backbencher topper bestie ("Hey ${callName}, here is the 2-second trick...", "Look ${callName}...").`;
+
+    const subjectList = Array.isArray(activeSubjects) ? activeSubjects.join(', ') : '';
+
+    const prompt = `Student Profile:
+- Student Name / Nickname: ${callName}
+- Course: ${classYear} ${stream} (${board}, ${medium} medium)
+- Enrolled Subjects: ${subjectList}
+
+${recentHistory ? `Recent Conversation History (last 12 messages—remember everything discussed here):\n${recentHistory}\n` : ''}
+Current Student Question from ${callName}:
+"""
+${cleanMessage.slice(0, 3000)}
+"""
+
+INSTRUCTIONS:
+1. Address the student naturally by "${callName}" like a close, supportive backbencher friend.
+2. Personality: Friendly, witty backbencher topper-buddy who turns scary textbook jargon into super simple everyday analogies, shortcuts, and high-yield exam tips.
+3. ${langRule}
+4. Math, Physics, Chemistry, Economics & Accountancy accuracy: Wrap ALL formulas, equations, fractions, matrices, and ledger totals cleanly in $...$ or $$...$$ KaTeX, keep ₹ outside math mode (e.g. ₹12,500), and DOUBLE-CHECK every single arithmetic/algebraic calculation step before writing your final answer! Set calculationChecked to true if you verified numbers/formulas/calculations (or general concept accuracy).
+5. Provide 2–3 short followUpSuggestions the student might want to tap next.`;
+
+    const result = await callGeminiJson<{
+      reply: string;
+      calculationChecked: boolean;
+      followUpSuggestions: string[];
+    }>(
+      prompt,
+      `You are NightOwl, a witty, empathetic backbencher topper-buddy talking directly to ${callName} with crystal-clear everyday explanations and verified KaTeX math.`,
+      schema,
+      5000
+    );
+
+    const rateKey = getClientRateKey(req);
+    const quota = await getRemainingQuota(rateKey);
+
+    return res.json({
+      reply: result.reply,
+      calculationChecked: Boolean(result.calculationChecked),
+      followUpSuggestions: Array.isArray(result.followUpSuggestions)
+        ? result.followUpSuggestions.slice(0, 3)
+        : [],
+      quota,
     });
   } catch (err) {
     return handleAiError(res, err);
@@ -1112,7 +1234,7 @@ Instructions:
     const quotaCheck = await consumeAiQuota(rateKey);
 
     if (Array.isArray(verification.verifiedChapters) && verification.verifiedChapters.length > 0) {
-      const cacheKey = makeCacheKey([board, classYear, stream, medium, cleanSubject]);
+      const cacheKey = makeCacheKey([board, classYear, stream, medium, cleanSubject, 'full_v2']);
       await writeSharedCache('syllabus_cache', {
         cache_key: cacheKey,
         board,
@@ -1154,6 +1276,7 @@ app.get('/sitemap.xml', (req: Request, res: Response) => {
     '/quiz-maker',
     '/pomodoro',
     '/attendance-calculator',
+    '/chat',
   ];
   const lastmod = todayKey();
   const urls = routes

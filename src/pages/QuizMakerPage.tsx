@@ -15,8 +15,8 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useStudy } from '../context/StudyContext';
-import { t } from '../lib/i18n';
 import { generateNotesToQuizAi } from '../lib/geminiClient';
+import { t } from '../lib/i18n';
 import { usePageSeo } from '../lib/seo';
 import type { FlashcardItem, StudyDeck } from '../types/nightowl';
 import { MathText } from '../components/MathText';
@@ -166,7 +166,7 @@ export const QuizMakerPage: React.FC = () => {
         { onStatusChange: (msg) => setStatusMessage(msg) }
       );
 
-      setQuota(res.quota);
+      if (res.quota) setQuota(res.quota);
 
       const created: StudyDeck = {
         id: `deck-${Date.now()}`,
