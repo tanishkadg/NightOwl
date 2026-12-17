@@ -24,6 +24,7 @@ import { MathText } from '../components/MathText';
 import { OwlMascot } from '../components/OwlMascot';
 import { AdSlot } from '../components/AdSlot';
 import { SeoFaq } from '../components/SeoFaq';
+import { ReportMistakeButton } from '../components/ReportMistakeButton';
 
 const DOUBTS_STORAGE_KEY = 'nightowl_doubts';
 
@@ -87,7 +88,7 @@ export const DoubtSolverPage: React.FC = () => {
     setPreparingMedia(true);
     setPdfFile(null);
     try {
-      const prepared = await prepareImageFile(file, 1600);
+      const prepared = await prepareImageFile(file, 1200, 0.8);
       setMedia(prepared);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not load image.');
@@ -446,7 +447,7 @@ export const DoubtSolverPage: React.FC = () => {
               <p className="mt-1.5 text-sm text-[var(--text-secondary)] max-w-md">{dCopy.emptyDesc}</p>
             </div>
           ) : (
-            <div className="rounded-3xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 sm:p-6 space-y-5">
+            <div className="print-card rounded-3xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 sm:p-6 space-y-5">
               {/* Header + Double-Verified Badge */}
               <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[var(--border-hairline)]">
                 <span className="text-xs font-semibold text-[var(--text-muted)]">
@@ -529,12 +530,19 @@ export const DoubtSolverPage: React.FC = () => {
               </div>
 
               {/* Final Answer */}
-              <div className="rounded-2xl border border-[var(--status-ok)]/40 bg-[var(--status-ok)]/10 p-4 space-y-1">
+              <div className="rounded-2xl border border-[var(--status-ok)]/40 bg-[var(--status-ok)]/10 p-4 space-y-1.5">
                 <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--status-ok)]">
                   {dCopy.finalAnswerLabel}
                 </div>
                 <div className="text-base font-bold text-[var(--text-primary)]">
                   <MathText text={activeSolution.finalAnswer} />
+                </div>
+                <div className="pt-1 flex justify-end">
+                  <ReportMistakeButton
+                    source="Doubt Solver"
+                    question={activeSolution.detectedQuestion}
+                    answer={`${activeSolution.finalSteps.join('\n')}\n\nFinal Answer: ${activeSolution.finalAnswer}`}
+                  />
                 </div>
               </div>
 

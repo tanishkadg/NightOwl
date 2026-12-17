@@ -3,6 +3,7 @@ import type { User } from '@supabase/supabase-js';
 import type {
   AiQuotaInfo,
   AttendanceSubject,
+  ChatDetailMode,
   CourseSubjectsConfig,
   DisplayPreferences,
   ExamPlan,
@@ -113,6 +114,8 @@ interface StudyContextValue {
   activeChatSessionId: string | null;
   activeChatSession: OwlChatSession | null;
   chatMessages: OwlChatMessage[];
+  chatDetailMode: ChatDetailMode;
+  setChatDetailMode: React.Dispatch<React.SetStateAction<ChatDetailMode>>;
   chatLoading: boolean;
   chatError: string | null;
   sendChatMessage: (text: string) => Promise<void>;
@@ -123,6 +126,20 @@ interface StudyContextValue {
   deleteChatMessage: (id: string) => void;
   clearChatHistory: () => void;
   syllabusSyncTick: number;
+  needsWelcomeSetup: boolean;
+  completeWelcomeSetup: () => void;
+}
+
+const WELCOME_DONE_KEY = 'nightowl_welcome_done_v1';
+
+function detectNeedsWelcomeSetup(): boolean {
+  try {
+    const hasSavedProfile = window.localStorage.getItem('nightowl_profile') !== null;
+    const welcomeDone = window.localStorage.getItem(WELCOME_DONE_KEY) === '1';
+    return !hasSavedProfile && !welcomeDone;
+  } catch {
+    return false;
+  }
 }
 
 const CHAT_SESSIONS_STORAGE_KEY = 'nightowl_owl_chat_sessions_v1';
@@ -199,6 +216,9 @@ function loadInitialChatState(): { sessions: OwlChatSession[]; activeId: string 
 const StudyContext = createContext<StudyContextValue | null>(null);
 
 export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [needsWelcomeSetup, setNeedsWelcomeSetup] = useState<boolean>(() =>
+    detectNeedsWelcomeSetup()
+  );
   const [profile, setProfile] = useState<StudentProfile>(() => ({
     ...DEFAULT_PROFILE,
     ...readStorage<Partial<StudentProfile>>('nightowl_profile', DEFAULT_PROFILE),
@@ -229,6 +249,9 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [initialChat] = useState(() => loadInitialChatState());
   const [chatSessions, setChatSessions] = useState<OwlChatSession[]>(initialChat.sessions);
   const [activeChatSessionId, setActiveChatSessionId] = useState<string | null>(initialChat.activeId);
+  const [chatDetailMode, setChatDetailMode] = useState<ChatDetailMode>(() =>
+    readStorage<ChatDetailMode>('nightowl_chat_detail_mode_v1', 'short')
+  );
   const [chatLoading, setChatLoading] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
   const [syllabusSyncTick, setSyllabusSyncTick] = useState(0);
@@ -452,8 +475,18 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     html.style.setProperty('--blue-light-opacity', opacity);
   }, [prefs.theme, prefs.customAccent, prefs.fontScale, prefs.blueLightIntensity]);
 
-  // Persist localStorage
-  useEffect(() => writeStorage('nightowl_profile', profile), [profile]);
+  // Persist localStorage (defer initial profile write until 1-step welcome setup completes)
+  useEffect(() => {
+    if (!needsWelcomeSetup) {
+      writeStorage('nightowl_profile', profile);
+    }
+  }, [profile, needsWelcomeSetup]);
+
+  const completeWelcomeSetup = useCallback(() => {
+    writeStorage('nightowl_profile', profile);
+    writeStorage(WELCOME_DONE_KEY, '1');
+    setNeedsWelcomeSetup(false);
+  }, [profile]);
   useEffect(() => writeStorage('nightowl_prefs', prefs), [prefs]);
   useEffect(() => writeStorage('nightowl_course_subjects', courseSubjectsMap), [courseSubjectsMap]);
   useEffect(() => writeStorage('nightowl_exam_plans', examPlans), [examPlans]);
@@ -473,6 +506,10 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   useEffect(() => {
     writeStorage(ACTIVE_CHAT_ID_STORAGE_KEY, activeChatSessionId);
   }, [activeChatSessionId]);
+
+  useEffect(() => {
+    writeStorage('nightowl_chat_detail_mode_v1', chatDetailMode);
+  }, [chatDetailMode]);
 
   const activeChatSession = useMemo(
     () => chatSessions.find((s) => s.id === activeChatSessionId) ?? null,
@@ -546,6 +583,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           stream: profile.stream,
           medium: profile.medium,
           studentName: profile.studentName || '',
+          detailMode: chatDetailMode,
           uiLanguage: prefs.uiLanguage,
           activeSubjects,
         });
@@ -578,6 +616,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [
       activeChatSessionId,
       activeSubjects,
+      chatDetailMode,
       chatLoading,
       chatSessions,
       prefs.uiLanguage,
@@ -914,6 +953,8 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         activeChatSessionId,
         activeChatSession,
         chatMessages,
+        chatDetailMode,
+        setChatDetailMode,
         chatLoading,
         chatError,
         sendChatMessage,
@@ -924,6 +965,8 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         deleteChatMessage,
         clearChatHistory,
         syllabusSyncTick,
+        needsWelcomeSetup,
+        completeWelcomeSetup,
       }}
     >
       {children}

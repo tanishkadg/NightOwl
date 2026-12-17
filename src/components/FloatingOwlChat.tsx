@@ -4,6 +4,7 @@ import { Check, CheckCircle2, Loader2, Maximize2, MessageCircle, Pencil, Plus, S
 import { useStudy } from '../context/StudyContext';
 import { t } from '../lib/i18n';
 import { MathText } from './MathText';
+import { ReportMistakeButton } from './ReportMistakeButton';
 
 export const FloatingOwlChat: React.FC = () => {
   const location = useLocation();
@@ -41,7 +42,7 @@ export const FloatingOwlChat: React.FC = () => {
   }, [open, chatMessages, chatLoading]);
 
   // Hide floating bubble when already on the full /chat page
-  if (location.pathname === '/chat') {
+  if (location.pathname === '/chat' || location.pathname.startsWith('/chat/')) {
     return null;
   }
 
@@ -185,8 +186,14 @@ export const FloatingOwlChat: React.FC = () => {
               </div>
             )}
 
-            {chatMessages.map((msg) => {
+            {chatMessages.map((msg, msgIdx) => {
               const isUser = msg.role === 'user';
+              const prevQuestion =
+                !isUser
+                  ? [...chatMessages.slice(0, msgIdx)]
+                      .reverse()
+                      .find((m) => m.role === 'user')?.content || 'Floating Chat Doubt'
+                  : '';
               return (
                 <div
                   key={msg.id}
@@ -222,6 +229,13 @@ export const FloatingOwlChat: React.FC = () => {
                             <span>{ch.verifiedBadge}</span>
                           </div>
                         )}
+                        <div className="pt-0.5 flex justify-end">
+                          <ReportMistakeButton
+                            source="Floating Owl Chat"
+                            question={prevQuestion}
+                            answer={msg.content}
+                          />
+                        </div>
                       </>
                     )}
                   </div>

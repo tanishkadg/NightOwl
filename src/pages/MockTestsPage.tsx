@@ -28,6 +28,7 @@ import { MathText } from '../components/MathText';
 import { OwlMascot } from '../components/OwlMascot';
 import { AdSlot } from '../components/AdSlot';
 import { SeoFaq } from '../components/SeoFaq';
+import { ReportMistakeButton } from '../components/ReportMistakeButton';
 
 type ToolMode = 'mock' | 'pyqs' | 'vault';
 
@@ -638,7 +639,7 @@ export const MockTestsPage: React.FC = () => {
                 return (
                   <article
                     key={q.id}
-                    className="rounded-3xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 sm:p-6 space-y-4"
+                    className="print-card rounded-3xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 sm:p-6 space-y-4"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
                       <span>
@@ -702,9 +703,16 @@ export const MockTestsPage: React.FC = () => {
                         })}
 
                         {selectedIdx !== undefined && (
-                          <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-4 text-sm text-[var(--text-secondary)]">
-                            <div className="text-xs font-bold text-[var(--accent)] mb-1">Step-by-Step Solution</div>
+                          <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-4 text-sm text-[var(--text-secondary)] space-y-2">
+                            <div className="text-xs font-bold text-[var(--accent)]">Step-by-Step Solution</div>
                             <MathText text={q.explanation || q.modelAnswer} />
+                            <div className="flex justify-end pt-1">
+                              <ReportMistakeButton
+                                source={`Mock Test MCQ (${subject})`}
+                                question={q.question}
+                                answer={q.explanation || q.modelAnswer}
+                              />
+                            </div>
                           </div>
                         )}
                       </div>
@@ -803,6 +811,13 @@ export const MockTestsPage: React.FC = () => {
                               <div className="text-xs sm:text-sm text-[var(--text-primary)]">
                                 <MathText text={evalRes.improvedModelAnswer || q.modelAnswer} />
                               </div>
+                              <div className="flex justify-end pt-2">
+                                <ReportMistakeButton
+                                  source={`Mock Test Theory Eval (${subject})`}
+                                  question={q.question}
+                                  answer={`${evalRes.feedback}\n\nModel Answer: ${evalRes.improvedModelAnswer || q.modelAnswer}`}
+                                />
+                              </div>
                             </div>
                           </div>
                         )}
@@ -822,6 +837,13 @@ export const MockTestsPage: React.FC = () => {
                                 ))}
                               </ul>
                             )}
+                            <div className="flex justify-end pt-1">
+                              <ReportMistakeButton
+                                source={`Mock Test Model Answer (${subject})`}
+                                question={q.question}
+                                answer={q.modelAnswer}
+                              />
+                            </div>
                           </div>
                         )}
                       </div>
@@ -920,8 +942,15 @@ export const MockTestsPage: React.FC = () => {
                     <div className="text-sm text-[var(--text-primary)]">
                       <MathText text={pyq.modelAnswer} />
                     </div>
-                    <div className="pt-2 border-t border-[var(--border-hairline)] text-xs text-[var(--text-muted)]">
-                      <strong>Examiner Tip:</strong> <MathText text={pyq.examinerTip} />
+                    <div className="pt-2 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
+                      <div>
+                        <strong>Examiner Tip:</strong> <MathText text={pyq.examinerTip} />
+                      </div>
+                      <ReportMistakeButton
+                        source={`PYQ Bank (${subject})`}
+                        question={pyq.question}
+                        answer={pyq.modelAnswer}
+                      />
                     </div>
                   </div>
                 </article>

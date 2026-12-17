@@ -11,6 +11,13 @@ type Segment =
   | { kind: 'inline'; value: string }
   | { kind: 'block'; value: string };
 
+type TableAlign = 'left' | 'center' | 'right';
+
+type RichBlock =
+  | { kind: 'text'; value: string }
+  | { kind: 'svg'; markup: string }
+  | { kind: 'table'; headers: string[]; alignments: TableAlign[]; rows: string[][] };
+
 const STANDALONE_LATEX_REGEX =
   /\\(?:begin\{(?:bmatrix|pmatrix|vmatrix|Bmatrix|Vmatrix|matrix|smallmatrix|cases|aligned|align|array|gather|split)\*?\}|frac|dfrac|tfrac|sqrt|int|iint|sum|prod|lim|vec|hat|bar|overline|underline|binom|cdot|times|div|pm|leq|geq|neq|approx|theta|alpha|beta|gamma|delta|lambda|mu|sigma|omega|phi|psi|pi|Delta|Sigma|Omega|infty|partial|nabla|text|mathrm|mathbf|mathbb)\b/;
 
@@ -105,6 +112,243 @@ const SYMBOL_COMMANDS = new Set([
   'log',
   'ln',
 ]);
+
+const ALLOWED_SVG_TAGS = new Set([
+  'svg',
+  'g',
+  'path',
+  'rect',
+  'circle',
+  'ellipse',
+  'line',
+  'polyline',
+  'polygon',
+  'text',
+  'tspan',
+  'defs',
+  'marker',
+  'lineargradient',
+  'radialgradient',
+  'stop',
+  'title',
+  'desc',
+]);
+
+const ALLOWED_SVG_ATTRS = new Set([
+  'viewbox',
+  'width',
+  'height',
+  'x',
+  'y',
+  'x1',
+  'y1',
+  'x2',
+  'y2',
+  'cx',
+  'cy',
+  'r',
+  'rx',
+  'ry',
+  'd',
+  'points',
+  'fill',
+  'fill-opacity',
+  'stroke',
+  'stroke-width',
+  'stroke-dasharray',
+  'stroke-linecap',
+  'stroke-linejoin',
+  'stroke-opacity',
+  'opacity',
+  'transform',
+  'text-anchor',
+  'dominant-baseline',
+  'font-size',
+  'font-weight',
+  'font-family',
+  'letter-spacing',
+  'id',
+  'offset',
+  'stop-color',
+  'stop-opacity',
+  'markerwidth',
+  'markerheight',
+  'refx',
+  'refy',
+  'orient',
+  'marker-end',
+  'marker-start',
+  'markerunits',
+  'dx',
+  'dy',
+]);
+
+function sanitizeSvgMarkup(rawSvg: string): string | null {
+  if (typeof DOMParser === 'undefined' || typeof XMLSerializer === 'undefined') {
+    return null;
+  }
+
+  try {
+    const parser = new DOMParser();
+    // Try XML first; fall back to HTML fragment parsing if an attribute quote/entity was loose
+    const doc = parser.parseFromString(rawSvg, 'image/svg+xml');
+    let svgEl: Element | null = doc.documentElement;
+    if (!svgEl || svgEl.nodeName.toLowerCase() !== 'svg' || doc.querySelector('parsererror')) {
+      const htmlDoc = parser.parseFromString(rawSvg, 'text/html');
+      const found = htmlDoc.querySelector('svg');
+      if (!found) return null;
+      svgEl = found;
+    }
+
+    const cleanNode = (node: Element) => {
+      const children = Array.from(node.children);
+      for (const child of children) {
+        const tag = child.tagName.toLowerCase();
+        if (!ALLOWED_SVG_TAGS.has(tag)) {
+          child.remove();
+          continue;
+        }
+        for (const attr of Array.from(child.attributes)) {
+          const name = attr.name.toLowerCase();
+          const val = attr.value.trim();
+          if (
+            name.startsWith('on') ||
+            !ALLOWED_SVG_ATTRS.has(name) ||
+            /javascript:|data:|https?:|\/\//i.test(val)
+          ) {
+            child.removeAttribute(attr.name);
+          }
+        }
+        cleanNode(child);
+      }
+    };
+
+    for (const attr of Array.from(svgEl.attributes)) {
+      const name = attr.name.toLowerCase();
+      const val = attr.value.trim();
+      if (
+        name.startsWith('on') ||
+        (name !== 'xmlns' && !ALLOWED_SVG_ATTRS.has(name)) ||
+        /javascript:|data:|https?:|\/\//i.test(val)
+      ) {
+        svgEl.removeAttribute(attr.name);
+      }
+    }
+
+    cleanNode(svgEl);
+
+    if (!svgEl.getAttribute('viewBox') && !svgEl.getAttribute('viewbox')) {
+      const w = parseFloat(svgEl.getAttribute('width') || '360') || 360;
+      const h = parseFloat(svgEl.getAttribute('height') || '220') || 220;
+      svgEl.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    }
+    svgEl.removeAttribute('width');
+    svgEl.removeAttribute('height');
+    svgEl.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    svgEl.setAttribute('class', 'w-full max-w-[440px] h-auto mx-auto block');
+    svgEl.setAttribute('role', 'img');
+
+    return new XMLSerializer().serializeToString(svgEl);
+  } catch {
+    return null;
+  }
+}
+
+function splitTableCells(rowLine: string): string[] {
+  const trimmed = rowLine.trim().replace(/^\|/, '').replace(/\|$/, '');
+  return trimmed.split('|').map((cell) => cell.trim());
+}
+
+function isMarkdownTableSeparator(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed.includes('|') || !trimmed.includes('-')) return false;
+  return /^\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?$/.test(trimmed);
+}
+
+function parseTableAlignments(separatorLine: string): TableAlign[] {
+  return splitTableCells(separatorLine).map((cell) => {
+    const startsColon = cell.startsWith(':');
+    const endsColon = cell.endsWith(':');
+    if (startsColon && endsColon) return 'center';
+    if (endsColon) return 'right';
+    return 'left';
+  });
+}
+
+function splitTextAndTables(chunk: string): RichBlock[] {
+  if (!chunk) return [];
+  const lines = chunk.split('\n');
+  const blocks: RichBlock[] = [];
+  let textBuffer: string[] = [];
+
+  const flushText = () => {
+    if (textBuffer.length > 0) {
+      const joined = textBuffer.join('\n');
+      if (joined.trim().length > 0) {
+        blocks.push({ kind: 'text', value: joined });
+      }
+      textBuffer = [];
+    }
+  };
+
+  let i = 0;
+  while (i < lines.length) {
+    if (
+      i + 1 < lines.length &&
+      lines[i].includes('|') &&
+      isMarkdownTableSeparator(lines[i + 1])
+    ) {
+      flushText();
+      const headers = splitTableCells(lines[i]);
+      const alignments = parseTableAlignments(lines[i + 1]);
+      const rows: string[][] = [];
+      let j = i + 2;
+      while (j < lines.length && lines[j].trim().includes('|')) {
+        rows.push(splitTableCells(lines[j]));
+        j += 1;
+      }
+      blocks.push({ kind: 'table', headers, alignments, rows });
+      i = j;
+      continue;
+    }
+
+    textBuffer.push(lines[i]);
+    i += 1;
+  }
+
+  flushText();
+  return blocks;
+}
+
+function splitRichBlocks(rawText: string): RichBlock[] {
+  // Strip accidental code fences around <svg> blocks
+  const unwrapped = rawText.replace(
+    /```(?:svg|html|xml)?\s*(<svg\b[\s\S]*?<\/svg>)\s*```/gi,
+    '$1'
+  );
+
+  const svgRegex = /<svg\b[^>]*>[\s\S]*?<\/svg>/gi;
+  const blocks: RichBlock[] = [];
+  let lastIdx = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = svgRegex.exec(unwrapped)) !== null) {
+    if (match.index > lastIdx) {
+      blocks.push(...splitTextAndTables(unwrapped.slice(lastIdx, match.index)));
+    }
+    const sanitized = sanitizeSvgMarkup(match[0]);
+    if (sanitized) {
+      blocks.push({ kind: 'svg', markup: sanitized });
+    }
+    lastIdx = svgRegex.lastIndex;
+  }
+
+  if (lastIdx < unwrapped.length) {
+    blocks.push(...splitTextAndTables(unwrapped.slice(lastIdx)));
+  }
+
+  return blocks;
+}
 
 /**
  * Ensures Indian Rupee symbol (₹) renders cleanly inside KaTeX math mode without errors.
@@ -219,7 +463,6 @@ function tokenizeInlineLatexInProseLine(line: string): Segment[] {
       }
     } else if (SYMBOL_COMMANDS.has(cmdName)) {
       cursor = consumeTrailingScript(line, cursor);
-      // Avoid grabbing plain words if next char is a letter without space
       if (cursor < line.length && /[A-Za-z]/.test(line[cursor])) {
         i += cmdMatch[0].length;
         continue;
@@ -263,10 +506,6 @@ function tokenizePlainLineChunk(plain: string): Segment[] {
   return segments;
 }
 
-/**
- * Splits plain text outside `$...$` / `\[...\]` / `\(...\)` by standalone LaTeX environments
- * (e.g. `\begin{bmatrix}...\end{bmatrix}`) first, then falls back to line & inline LaTeX wrapping.
- */
 function tokenizePlainSegment(plain: string): Segment[] {
   if (!plain) return [];
 
@@ -281,7 +520,6 @@ function tokenizePlainSegment(plain: string): Segment[] {
       segments.push(...tokenizePlainLineChunk(before));
     }
 
-    // Use BlockMath when the matrix/environment sits on its own line; InlineMath when inline with text
     const lineStart = plain.lastIndexOf('\n', envMatch.index - 1) + 1;
     const afterIdx = envRegex.lastIndex;
     const lineEndRaw = plain.indexOf('\n', afterIdx);
@@ -306,18 +544,22 @@ function tokenizePlainSegment(plain: string): Segment[] {
 
 function tokenizeMath(input: string): Segment[] {
   // Repair accidentally double-escaped commands (e.g. \\begin, \\frac) without touching real \\ row breaks
-  const normalizedInput = input.replace(
+  let normalizedInput = input.replace(
     /(^|[^\\])\\\\(?=(?:begin|end|frac|dfrac|tfrac|sqrt|binom|vec|hat|bar|overline|underline|left|right|theta|alpha|beta|gamma|delta|lambda|mu|sigma|omega|phi|psi|pi|cdot|times|div|pm|leq|geq|neq|approx)\b)/g,
     '$1\\'
   );
+  // Ensure Step 1:, Step 2:, etc. always start on a clean separate line
+  normalizedInput = normalizedInput.replace(
+    /([^\n])\s+((?:\*\*)?Step\s+\d+\s*:)/gi,
+    '$1\n\n$2'
+  );
+
   const segments: Segment[] = [];
-  // Match explicit delimiters: $$...$$, $...$, \[...\], \(...\)
   const regex = /\$\$([\s\S]+?)\$\$|\$((?:\\\$|[^$])+?)\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)/g;
   let lastIdx = 0;
   let match: RegExpExecArray | null;
 
   while ((match = regex.exec(normalizedInput)) !== null) {
-    // Guard against unescaped dollar currency prose like "$500 and profit is $200"
     if (match[2] !== undefined && /^\d[\d,]*(\.\d+)?\s+[a-zA-Z]{2,}/.test(match[2].trim())) {
       continue;
     }
@@ -344,64 +586,193 @@ function tokenizeMath(input: string): Segment[] {
   return segments;
 }
 
-function renderFormattedProse(text: string): React.ReactNode[] {
-  const lines = text.split('\n');
-  return lines.map((line, lineIdx) => {
-    const parts = line.split(/(\*\*[^*]+\*\*)/g);
-    const renderedParts = parts.map((part, idx) => {
-      if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
-        return (
-          <strong key={idx} className="font-semibold text-[var(--text-primary)]">
-            {part.slice(2, -2)}
-          </strong>
-        );
-      }
-      return <React.Fragment key={idx}>{part}</React.Fragment>;
-    });
-    return (
-      <React.Fragment key={lineIdx}>
-        {renderedParts}
-        {lineIdx < lines.length - 1 && <br />}
-      </React.Fragment>
-    );
+function renderInlineBold(text: string): React.ReactNode {
+  const parts = text.split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={idx} className="font-semibold text-[var(--text-primary)]">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
   });
+}
+
+function renderMathTextCore(text: string): React.ReactNode[] {
+  const segments = tokenizeMath(text);
+  // Group consecutive inline segments by newline so Step N: lines & paragraphs get crisp spacing
+  const nodes: React.ReactNode[] = [];
+
+  segments.forEach((seg, idx) => {
+    if (seg.kind === 'block') {
+      nodes.push(
+        <span key={`b-${idx}`} className="block my-2.5 overflow-x-auto">
+          <BlockMath
+            math={seg.value}
+            renderError={(err: Error) => (
+              <code className="text-xs font-mono-nums text-[var(--text-muted)]" title={err.message}>
+                {seg.value}
+              </code>
+            )}
+          />
+        </span>
+      );
+      return;
+    }
+
+    if (seg.kind === 'inline') {
+      nodes.push(
+        <InlineMath
+          key={`i-${idx}`}
+          math={seg.value}
+          renderError={(err: Error) => (
+            <code className="text-xs font-mono-nums text-[var(--text-muted)]" title={err.message}>
+              {seg.value}
+            </code>
+          )}
+        />
+      );
+      return;
+    }
+
+    const lines = seg.value.split('\n');
+    lines.forEach((line, lineIdx) => {
+      const trimmed = line.trim();
+      const isStepLine = /^(?:\*\*)?Step\s*\d+\s*[:.-]/i.test(trimmed);
+      const headingMatch = /^#{2,4}\s+(.+)$/.exec(trimmed);
+
+      if (headingMatch) {
+        nodes.push(
+          <span
+            key={`t-${idx}-${lineIdx}`}
+            className="block font-bold text-[var(--text-primary)] mt-2.5 mb-1"
+          >
+            {renderInlineBold(headingMatch[1])}
+          </span>
+        );
+      } else if (isStepLine) {
+        nodes.push(
+          <span key={`t-${idx}-${lineIdx}`} className="inline-block mt-2 font-medium">
+            {renderInlineBold(line)}
+          </span>
+        );
+      } else if (line.length > 0) {
+        nodes.push(<React.Fragment key={`t-${idx}-${lineIdx}`}>{renderInlineBold(line)}</React.Fragment>);
+      }
+
+      if (lineIdx < lines.length - 1) {
+        const nextLine = lines[lineIdx + 1]?.trim() || '';
+        const nextIsEmpty = nextLine.length === 0;
+        if (line.length === 0) {
+          if (!nextIsEmpty && lineIdx === 0) {
+            nodes.push(<span key={`sp-${idx}-${lineIdx}`} className="block h-1.5" />);
+          }
+        } else if (nextIsEmpty && !headingMatch) {
+          nodes.push(<span key={`sp-${idx}-${lineIdx}`} className="block h-2" />);
+        } else if (!headingMatch) {
+          nodes.push(<br key={`br-${idx}-${lineIdx}`} />);
+        }
+      }
+    });
+  });
+
+  return nodes;
 }
 
 export const MathText: React.FC<MathTextProps> = ({ text, className = '' }) => {
   if (!text) return null;
-  const segments = tokenizeMath(String(text));
+  const raw = String(text);
+  const blocks = splitRichBlocks(raw);
+
+  // Fast inline path when no tables or SVGs are present
+  if (blocks.length === 1 && blocks[0].kind === 'text') {
+    return (
+      <span className={`leading-relaxed break-words ${className}`}>
+        {renderMathTextCore(blocks[0].value)}
+      </span>
+    );
+  }
 
   return (
-    <span className={`leading-relaxed break-words ${className}`}>
-      {segments.map((seg, idx) => {
-        if (seg.kind === 'block') {
+    <span className={`block leading-relaxed break-words space-y-2.5 ${className}`}>
+      {blocks.map((block, bIdx) => {
+        if (block.kind === 'svg') {
           return (
-            <span key={idx} className="block my-2 overflow-x-auto">
-              <BlockMath
-                math={seg.value}
-                renderError={(err: Error) => (
-                  <code className="text-xs font-mono-nums text-[var(--text-muted)]" title={err.message}>
-                    {seg.value}
-                  </code>
-                )}
-              />
-            </span>
-          );
-        }
-        if (seg.kind === 'inline') {
-          return (
-            <InlineMath
-              key={idx}
-              math={seg.value}
-              renderError={(err: Error) => (
-                <code className="text-xs font-mono-nums text-[var(--text-muted)]" title={err.message}>
-                  {seg.value}
-                </code>
-              )}
+            <span
+              key={`svg-${bIdx}`}
+              className="block my-2.5 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3 overflow-x-auto"
+              dangerouslySetInnerHTML={{ __html: block.markup }}
             />
           );
         }
-        return <React.Fragment key={idx}>{renderFormattedProse(seg.value)}</React.Fragment>;
+
+        if (block.kind === 'table') {
+          return (
+            <span
+              key={`tbl-${bIdx}`}
+              className="block my-2.5 overflow-x-auto rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)]"
+            >
+              <table className="w-full border-collapse text-xs sm:text-[13px]">
+                <thead>
+                  <tr className="bg-[var(--bg-elevated)] border-b border-[var(--border-hairline)]">
+                    {block.headers.map((header, hIdx) => {
+                      const align = block.alignments[hIdx] || 'left';
+                      return (
+                        <th
+                          key={hIdx}
+                          className={`px-3 py-2 font-bold text-[var(--text-primary)] border-r border-[var(--border-hairline)] last:border-r-0 whitespace-nowrap ${
+                            align === 'right'
+                              ? 'text-right tabular-nums'
+                              : align === 'center'
+                                ? 'text-center'
+                                : 'text-left'
+                          }`}
+                        >
+                          {renderMathTextCore(header)}
+                        </th>
+                      );
+                    })}
+                  </tr>
+                </thead>
+                <tbody>
+                  {block.rows.map((row, rIdx) => (
+                    <tr
+                      key={rIdx}
+                      className="border-b border-[var(--border-hairline)] last:border-b-0 even:bg-[var(--bg-subtle)]"
+                    >
+                      {block.headers.map((_, cIdx) => {
+                        const align = block.alignments[cIdx] || 'left';
+                        const cellVal = row[cIdx] ?? '';
+                        return (
+                          <td
+                            key={cIdx}
+                            className={`px-3 py-2 text-[var(--text-primary)] border-r border-[var(--border-hairline)] last:border-r-0 align-top ${
+                              align === 'right'
+                                ? 'text-right font-mono-nums'
+                                : align === 'center'
+                                  ? 'text-center'
+                                  : 'text-left'
+                            }`}
+                          >
+                            {renderMathTextCore(cellVal)}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </span>
+          );
+        }
+
+        return (
+          <span key={`txt-${bIdx}`} className="block">
+            {renderMathTextCore(block.value)}
+          </span>
+        );
       })}
     </span>
   );

@@ -23,6 +23,7 @@ import { MathText } from '../components/MathText';
 import { OwlMascot } from '../components/OwlMascot';
 import { AdSlot } from '../components/AdSlot';
 import { SeoFaq } from '../components/SeoFaq';
+import { ReportMistakeButton } from '../components/ReportMistakeButton';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -588,9 +589,18 @@ export const QuizMakerPage: React.FC = () => {
                           })}
                         </div>
                         {selected !== undefined && (
-                          <div className="text-xs text-[var(--text-secondary)] pt-2 border-t border-[var(--border-hairline)]">
-                            <strong>Explanation: </strong>
-                            <MathText text={q.explanation} />
+                          <div className="text-xs text-[var(--text-secondary)] pt-2 border-t border-[var(--border-hairline)] space-y-1.5">
+                            <div>
+                              <strong>Explanation: </strong>
+                              <MathText text={q.explanation} />
+                            </div>
+                            <div className="flex justify-end">
+                              <ReportMistakeButton
+                                source={`Quiz Maker (${activeDeck.title})`}
+                                question={q.question}
+                                answer={q.explanation}
+                              />
+                            </div>
                           </div>
                         )}
                       </div>

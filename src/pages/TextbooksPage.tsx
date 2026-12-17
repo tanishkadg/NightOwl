@@ -380,7 +380,7 @@ export const TextbooksPage: React.FC = () => {
     setPreparingMedia(true);
     setPdfFile(null);
     try {
-      const prepared = await prepareImageFile(file, 1600);
+      const prepared = await prepareImageFile(file, 1200, 0.8);
       setMedia(prepared);
     } catch (err) {
       setVerifyError(err instanceof Error ? err.message : 'Failed to process image.');

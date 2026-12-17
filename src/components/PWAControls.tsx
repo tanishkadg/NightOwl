@@ -111,7 +111,9 @@ export const PWAInstallButton: React.FC = () => {
   return null;
 };
 
-export const OfflineIndicator: React.FC = () => {
+export const OfflineIndicator: React.FC<{ isChatRoute?: boolean }> = ({
+  isChatRoute = false,
+}) => {
   const [isOnline, setIsOnline] = useState(
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
@@ -130,7 +132,11 @@ export const OfflineIndicator: React.FC = () => {
   if (isOnline) return null;
 
   return (
-    <div className="no-print fixed bottom-20 md:bottom-4 left-4 z-50 flex items-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3.5 py-2 text-xs font-medium text-[var(--status-warn)] shadow-lg">
+    <div
+      className={`no-print fixed left-4 z-50 flex items-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] px-3.5 py-2 text-xs font-medium text-[var(--status-warn)] shadow-lg ${
+        isChatRoute ? 'top-16' : 'bottom-20 md:bottom-4'
+      }`}
+    >
       <WifiOff className="w-3.5 h-3.5" />
       <span>Offline mode — Saved plans, decks & timers work normally.</span>
     </div>

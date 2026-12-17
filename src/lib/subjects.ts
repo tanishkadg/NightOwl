@@ -1,4 +1,38 @@
-import type { StudentProfile } from '../types/nightowl';
+import type {
+  BoardOption,
+  ClassOption,
+  MediumOption,
+  StreamOption,
+  StudentProfile,
+} from '../types/nightowl';
+
+export const BOARDS: BoardOption[] = [
+  'CBSE',
+  'ICSE',
+  'Maharashtra State Board',
+  'UP Board',
+  'Bihar Board',
+  'Rajasthan',
+  'Gujarat',
+  'Tamil Nadu',
+  'Karnataka',
+  'West Bengal',
+  'University/College',
+  'Other',
+];
+
+export const CLASSES: ClassOption[] = ['9th', '10th', '11th', '12th', 'FY', 'SY', 'TY'];
+
+export const STREAMS: StreamOption[] = [
+  'Science PCM',
+  'Science PCB',
+  'Commerce',
+  'Arts/Humanities',
+  'Engineering',
+  'General',
+];
+
+export const MEDIUMS: MediumOption[] = ['English', 'Hindi', 'Marathi', 'Hinglish'];
 
 export function getCourseKey(profile: StudentProfile): string {
   return `${profile.board}::${profile.classYear}::${profile.stream}`;

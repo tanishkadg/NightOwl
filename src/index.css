@@ -230,16 +230,44 @@ html[data-theme="cyberpunk"] .blue-light-overlay {
 
 /* Print-to-PDF Clean Study Sheet Styles */
 @media print {
+  :root,
+  html,
+  html[data-theme] {
+    --bg-canvas: #ffffff !important;
+    --bg-surface: #ffffff !important;
+    --bg-elevated: #f8fafc !important;
+    --bg-subtle: #f8fafc !important;
+    --border-hairline: #cbd5e1 !important;
+    --text-primary: #0f172a !important;
+    --text-secondary: #1e293b !important;
+    --text-muted: #475569 !important;
+    --accent: #0f172a !important;
+    --accent-hover: #0f172a !important;
+    --accent-fg: #ffffff !important;
+    --accent-soft: #f1f5f9 !important;
+    --status-ok: #047857 !important;
+    --status-warn: #b45309 !important;
+    --status-bad: #b91c1c !important;
+    color-scheme: light !important;
+  }
+
   * {
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
+    box-shadow: none !important;
   }
+
+  @page {
+    margin: 12mm 14mm;
+  }
+
   html,
   body {
     background: #ffffff !important;
     color: #0f172a !important;
-    font-size: 12pt !important;
+    font-size: 11.5pt !important;
   }
+
   header,
   footer,
   nav,
@@ -247,15 +275,57 @@ html[data-theme="cyberpunk"] .blue-light-overlay {
   .blue-light-overlay {
     display: none !important;
   }
+
   .print-only {
     display: block !important;
   }
-  .print-card {
+
+  .katex,
+  .katex *,
+  .katex-display,
+  .katex-display * {
+    color: #000000 !important;
+    border-color: #000000 !important;
+  }
+
+  .katex-display,
+  .katex,
+  table,
+  tr,
+  svg,
+  .print-card,
+  article {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  thead {
+    display: table-header-group;
+  }
+
+  table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    background: #ffffff !important;
+  }
+
+  th,
+  td {
+    border: 1px solid #475569 !important;
+    color: #0f172a !important;
+    background: #ffffff !important;
+  }
+
+  th {
+    background: #f1f5f9 !important;
+    font-weight: 700 !important;
+  }
+
+  .print-card,
+  article {
     background: #ffffff !important;
     color: #0f172a !important;
     border: 1px solid #cbd5e1 !important;
-    break-inside: avoid;
-    page-break-inside: avoid;
   }
 }
 

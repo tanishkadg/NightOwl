@@ -18,7 +18,11 @@ export interface PreparedMediaPayload {
  * Resizes and compresses an uploaded photo/screenshot into a clean JPEG base64 payload
  * while keeping math formulas, handwriting, and textbook index text crisp.
  */
-export async function prepareImageFile(file: File, maxDim = 1600): Promise<PreparedMediaPayload> {
+export async function prepareImageFile(
+  file: File,
+  maxWidth = 1200,
+  quality = 0.8
+): Promise<PreparedMediaPayload> {
   const dataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result || ''));
@@ -33,9 +37,11 @@ export async function prepareImageFile(file: File, maxDim = 1600): Promise<Prepa
     el.src = dataUrl;
   });
 
-  const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
-  const width = Math.max(1, Math.round(img.width * scale));
-  const height = Math.max(1, Math.round(img.height * scale));
+  const naturalWidth = img.naturalWidth || img.width || 1;
+  const naturalHeight = img.naturalHeight || img.height || 1;
+  const scale = naturalWidth > maxWidth ? maxWidth / naturalWidth : 1;
+  const width = Math.max(1, Math.round(naturalWidth * scale));
+  const height = Math.max(1, Math.round(naturalHeight * scale));
 
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -46,9 +52,11 @@ export async function prepareImageFile(file: File, maxDim = 1600): Promise<Prepa
   }
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, width, height);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(img, 0, 0, width, height);
 
-  const compressedUrl = canvas.toDataURL('image/jpeg', 0.86);
+  const compressedUrl = canvas.toDataURL('image/jpeg', quality);
   const base64 = compressedUrl.split(',')[1] || '';
 
   return {

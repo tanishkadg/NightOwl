@@ -254,6 +254,8 @@ export interface TextbookVerificationResult {
 }
 
 // Tool 8: Chat with NightOwl Study Buddy
+export type ChatDetailMode = 'short' | 'detailed';
+
 export interface OwlChatMessage {
   id: string;
   role: 'user' | 'owl';

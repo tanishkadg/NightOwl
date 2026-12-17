@@ -24,6 +24,7 @@ import {
 import { useStudy } from '../context/StudyContext';
 import { getTodayNudgeCount } from '../lib/notifications';
 import { t } from '../lib/i18n';
+import { BOARDS, CLASSES, MEDIUMS, STREAMS } from '../lib/subjects';
 import { isSupabaseConfigured, signInWithGoogle, signOutUser } from '../lib/supabase';
 import type {
   BoardOption,
@@ -63,35 +64,11 @@ const FONT_SCALES: Array<{ id: FontScale; label: string; px: string }> = [
   { id: 'xl', label: 'Extra Large', px: '20px' },
 ];
 
-const BOARDS: BoardOption[] = [
-  'CBSE',
-  'ICSE',
-  'Maharashtra State Board',
-  'UP Board',
-  'Bihar Board',
-  'Rajasthan',
-  'Gujarat',
-  'Tamil Nadu',
-  'Karnataka',
-  'West Bengal',
-  'University/College',
-  'Other',
-];
+interface NavbarProps {
+  hideMobileBottomNav?: boolean;
+}
 
-const CLASSES: ClassOption[] = ['9th', '10th', '11th', '12th', 'FY', 'SY', 'TY'];
-
-const STREAMS: StreamOption[] = [
-  'Science PCM',
-  'Science PCB',
-  'Commerce',
-  'Arts/Humanities',
-  'Engineering',
-  'General',
-];
-
-const MEDIUMS: MediumOption[] = ['English', 'Hindi', 'Marathi', 'Hinglish'];
-
-export const Navbar: React.FC = () => {
+export const Navbar: React.FC<NavbarProps> = ({ hideMobileBottomNav = false }) => {
   const {
     profile,
     setProfile,
@@ -268,30 +245,32 @@ export const Navbar: React.FC = () => {
       </div>
 
       {/* Mobile Bottom Tab Bar (Thumb Zone) */}
-      <nav
-        aria-label="Mobile tool navigation"
-        className="no-print md:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-[var(--border-hairline)] bg-[var(--bg-canvas)]/95 backdrop-blur-md"
-      >
-        <div className="flex items-center overflow-x-auto no-scrollbar h-14 px-1">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            return (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                className={({ isActive }) =>
-                  `min-w-[66px] flex-1 shrink-0 flex flex-col items-center justify-center min-h-[44px] text-[10px] font-medium transition-colors ${
-                    isActive ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
-                  }`
-                }
-              >
-                <Icon className="w-4 h-4 mb-0.5" />
-                <span className="truncate max-w-full px-1">{item.short}</span>
-              </NavLink>
-            );
-          })}
-        </div>
-      </nav>
+      {!hideMobileBottomNav && (
+        <nav
+          aria-label="Mobile tool navigation"
+          className="no-print md:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-[var(--border-hairline)] bg-[var(--bg-canvas)]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
+        >
+          <div className="flex items-center overflow-x-auto no-scrollbar h-14 px-1">
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              return (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  className={({ isActive }) =>
+                    `min-w-[66px] flex-1 shrink-0 flex flex-col items-center justify-center min-h-[44px] text-[10px] font-medium transition-colors ${
+                      isActive ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
+                    }`
+                  }
+                >
+                  <Icon className="w-4 h-4 mb-0.5" />
+                  <span className="truncate max-w-full px-1">{item.short}</span>
+                </NavLink>
+              );
+            })}
+          </div>
+        </nav>
+      )}
 
       {/* Unified Settings Modal (Course Profile + Display & Eye Care) */}
       {displayModalOpen && (
